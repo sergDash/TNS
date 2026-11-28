@@ -22,28 +22,37 @@
     -->
     <template id="app">
         <main class="panel">
-            <!--
-                Шапка не зависит от стейта, поэтому помечена w-static:
-                перерисовки её не касаются.
-            -->
-            <header class="head" w-static>
+            <p class="failure" w-if="failure">{{ failure }}</p>
+
+            <!-- Одна навигация на все экраны: и настройка, и игра.
+                 Пункт без экрана приглушён, пункт без доступных данных
+                 не нажимается — так панель не обещает того, чего нет. -->
+            <nav class="tabs">
+                <button class="tab" w-on="click:goStart"
+                        w-class="{ 'current': storage.step === 'start' }">Начало</button>
+                <button class="tab" w-on="click:goModels"
+                        w-class="{ 'current': storage.step === 'models' }">Модели</button>
+                <button class="tab" w-on="click:goWorlds"
+                        w-class="{ 'current': storage.step === 'worlds' }">Миры</button>
+                <span class="tab off" title="Появится позже">История</span>
+                <span class="tab off" title="Появится позже">MCP</span>
+                <button class="tab" w-on="click:goSettings"
+                        w-class="{ 'current': storage.step === 'settings' }">Настройки</button>
+                <button class="tab" w-on="click:goChat"
+                        w-class="{ 'current': storage.step === 'chat', 'off': !nav.chat }">Чат</button>
+            </nav>
+
+            <!-- Начало: название игры и вводное описание. Раньше шапка
+                 висела над всеми экранами; теперь это отдельный экран,
+                 чтобы описание читалось один раз, а не мешало работе. -->
+            <section class="start" w-if="storage.step === 'start'">
                 <h1 class="title">TrueNeverStory</h1>
                 <p class="lead">
                     Мир, который отвечает текстом. Для первого запуска нужны
                     три модели и llama.cpp: всё работает на этом компьютере,
                     и текст никуда не отправляется.
                 </p>
-            </header>
-
-            <p class="failure" w-if="failure">{{ failure }}</p>
-
-            <nav class="steps" w-if="storage.step !== 'game'">
-                <span class="step" w-on="click:goModels"
-                      w-class="{ 'current': storage.step === 'models', 'done': storage.step !== 'models' }">Модели</span>
-                <span class="step" w-on="click:goWorld"
-                      w-class="{ 'current': storage.step === 'world',
-                                 'link': nav.world, 'off': !nav.world }">Мир</span>
-            </nav>
+            </section>
 
             <section class="block" w-if="storage.step === 'models'">
                 <h2 class="caption">
@@ -124,11 +133,10 @@
                         Скачать выбранные
                     </button>
                     <span class="status" w-class="{ 'ok': !plan.bytes && models.server.found }">{{ plan.status }}</span>
-                    <button class="button" w-on="click:goWorld" w-disabled="!nav.world">Далее</button>
                 </div>
             </section>
 
-            <section class="block" w-if="storage.step === 'world'">
+            <section class="block" w-if="storage.step === 'worlds'">
                 <h2 class="caption">
                     Настройка мира
                     <span class="engine">domains/world</span>
@@ -159,9 +167,8 @@
                             <span class="chip on" w-for="genre in w.genres traceby genre">{{ genre }}</span>
                         </div>
                         <p class="world-status" w-class="{ 'ok': w.hero }">{{ w.heroText }}</p>
-                        <div class="line">
-                            <button class="button" w-if="w.active" w-on="click:play">Играть</button>
-                            <button class="button" w-if="!w.active" w-on="click:switchWorld"
+                        <div class="line" w-if="!w.active">
+                            <button class="button" w-on="click:switchWorld"
                                     data-slug="{{ w.slug }}">Активировать</button>
                         </div>
                     </article>
@@ -233,23 +240,21 @@
                     <div class="line">
                         <button class="button" w-on="click:createWorld">Создать мир</button>
                         <button class="button" w-if="world.list.length" w-on="click:cancelNew">Отмена создания</button>
-                        <button class="button" w-if="!world.list.length" w-on="click:goModels">Назад</button>
                     </div>
                 </div>
             </section>
 
-            <section class="game" w-if="storage.step === 'game' && world.active">
-                <!-- Верхняя панель как в старой версии: Атлас, История, MCP,
-                     Настройки и Чат. Работают те пункты, у которых есть
-                     экран; остальные приглушены и названы честно. -->
-                <nav class="game-bar">
-                    <button class="game-tab" w-on="click:goWorld">Атлас</button>
-                    <span class="game-tab off" title="Появится позже">История</span>
-                    <span class="game-tab off" title="Появится позже">MCP</span>
-                    <button class="game-tab" w-on="click:goModels">Настройки</button>
-                    <span class="game-tab current">Чат</span>
-                </nav>
+            <!-- Настройки приложения: экран есть, содержимое появится позже.
+                 Пустая страница, чтобы пункт вёл туда, куда обещает, и не
+                 открывал чужой экран вместо себя. -->
+            <section class="block" w-if="storage.step === 'settings'">
+                <h2 class="caption">Настройки</h2>
+                <p class="note">
+                    Пока пусто: здесь появятся настройки приложения.
+                </p>
+            </section>
 
+            <section class="chat-screen" w-if="storage.step === 'chat' && world.active">
                 <!-- Панель персонажа над чатом: имя и характеристики из базы
                      мира. Здоровье и настроение приходят из слоя состояния. -->
                 <div class="hero-panel" w-if="world.active.hero">

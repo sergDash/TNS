@@ -40,12 +40,13 @@ $(function () {
 
     var view = $('#app').state({
         // storage — значения, которые wex держит в localStorage: вкладка и
-        // открытая форма мира переживают обновление страницы.
-        storage: { step: 'models', form: false },
-        // nav — куда сейчас можно попасть. Верхние пункты и нижние кнопки
-        // читают одни и те же поля, поэтому не могут разойтись: доступный
-        // шаг и нажимается, и ведёт.
-        nav: { models: true, world: false, game: false },
+        // открытая форма мира переживают обновление страницы. Первый экран —
+        // «Начало» с названием и описанием игры.
+        storage: { step: 'start', form: false },
+        // nav — куда сейчас можно попасть. Пункты «Модели» и «Миры»
+        // доступны всегда, «Чат» — когда есть открытый мир. Пункт навигации
+        // и кнопка на карточке читают одно поле, поэтому не разойдутся.
+        nav: { chat: false },
         models: { server: { found: false, title: '', path: '' }, slots: [], disk: { freeBytes: 0 } },
         plan: { bytes: 0, text: '—', status: '—', ramGb: 0, ramText: '—', enough: true, paths: [] },
         world: {
@@ -139,7 +140,7 @@ $(function () {
                 variants: variants
             });
         }
-        return { ready: data.ready, server: data.server, slots: slots, disk: data.disk };
+        return { server: data.server, slots: slots, disk: data.disk };
     }
 
     // progressRow — одна строка полосы. Живой прогресс главнее: если по
@@ -355,34 +356,34 @@ $(function () {
         return { title: hero.title || '', note: hero.note || '', fields: fields };
     }
 
-    // recomputeNav отмечает, куда сейчас можно попасть: «Мир» — когда всё
-    // скачано (то же условие, что у кнопки «Далее»), «Герой» — когда есть
-    // открытый мир. Верхние пункты и нижние кнопки читают эти поля, поэтому
-    // разойтись между собой не могут.
+    // recomputeNav отмечает, куда сейчас можно попасть. «Модели» и «Миры»
+    // открываются всегда: мир рождается по перечням и моделей не ждёт.
+    // Зависимость одна — «Чат» без открытого мира пуст.
     function recomputeNav(state) {
-        state.nav.world = !!state.models.ready;
-        state.nav.game = !!state.world.active;
+        state.nav.chat = !!state.world.active;
     }
 
     // clampStep возвращает вкладку туда, куда можно попасть. Сохранённый шаг
-    // мог остаться от прошлой сессии: модели с тех пор не скачаны или мир
-    // удалён. Без сверки страница открыла бы шаг, которого ещё нет.
+    // мог остаться от прошлой сессии: мир с тех пор удалён. Без сверки
+    // страница открыла бы шаг, которого ещё нет.
+    //
+    // Имена шагов менялись при сведении настройки и игры в одну навигацию:
+    // «world» стал «worlds», «game» и «hero» — «chat». Перевод старых
+    // значений остаётся, чтобы вкладка пережила обновление страницы.
     function clampStep(state) {
         var step = state.storage.step;
 
-        // Шаг «hero» остался у тех, кто открывал игру до разделения
-        // настроек и игры: он ведёт туда же, куда «game».
-        if (step === 'hero') {
-            step = 'game';
+        if (step === 'world') {
+            step = 'worlds';
         }
-        if (step !== 'models' && step !== 'world' && step !== 'game') {
-            step = 'models';
+        if (step === 'game' || step === 'hero') {
+            step = 'chat';
         }
-        if (step === 'game' && !state.nav.game) {
-            step = state.nav.world ? 'world' : 'models';
+        if (step !== 'start' && step !== 'models' && step !== 'worlds' && step !== 'settings' && step !== 'chat') {
+            step = 'start';
         }
-        if (step === 'world' && !state.nav.world) {
-            step = 'models';
+        if (step === 'chat' && !state.nav.chat) {
+            step = 'worlds';
         }
         state.storage.step = step;
     }
@@ -544,7 +545,6 @@ $(function () {
                 state.progress = data.downloads.items;
                 state.downloads = { active: data.downloads.active, items: [] };
                 recomputePlan(state);
-                recomputeNav(state);
 
                 // Загрузка, начатая до перезагрузки страницы, продолжается:
                 // поток подключается к ней сразу, а не ждёт новой кнопки.
@@ -640,38 +640,47 @@ $(function () {
         };
     });
 
-    // goModels и goWorld переключают вкладку настройки, play открывает игру.
-    // Верхний пункт и нижняя кнопка зовут один и тот же обработчик, поэтому
-    // нажатие ведёт туда, куда обещает подпись. Доступность берётся из nav:
-    // недоступное не открывается, даже если клик всё-таки пришёл.
+    // goStart, goModels, goWorlds, goSettings и goChat переключают экран.
+    // Нажатие ведёт туда, куда обещает подпись; доступность берётся из nav.
+    // Недоступный пункт не открывается, даже если клик всё-таки пришёл.
+    view.method('goStart', function (state) {
+        return function () {
+            state.storage.step = 'start';
+        };
+    });
+
     view.method('goModels', function (state) {
         return function () {
             state.storage.step = 'models';
         };
     });
 
-    view.method('goWorld', function (state) {
+    view.method('goWorlds', function (state) {
         return function () {
-            if (!state.nav.world) {
-                return;
-            }
-            state.storage.step = 'world';
+            state.storage.step = 'worlds';
         };
     });
 
-    view.method('play', function (state) {
+    view.method('goSettings', function (state) {
         return function () {
-            if (!state.nav.game) {
+            state.storage.step = 'settings';
+        };
+    });
+
+    // В игру ведёт только пункт «Чат»: без открытого мира он приглушён,
+    // а клик по нему ничего не делает.
+    view.method('goChat', function (state) {
+        return function () {
+            if (!state.nav.chat) {
                 return;
             }
-            state.storage.step = 'game';
+            state.storage.step = 'chat';
         };
     });
 
     // switchWorld открывает другой мир: адрес уходит на сервер, а экран
     // получает свежие карточки. Герой прошлого мира к новому не относится,
-    // поэтому его форма сбрасывается, а открытый шаг героя возвращается
-    // к «Миру».
+    // поэтому его форма сбрасывается.
     view.method('switchWorld', function (state) {
         return function (event) {
             var slug = event.currentTarget.dataset.slug;
@@ -688,9 +697,6 @@ $(function () {
                     state.world = prepareWorld(data);
                     state.hero = prepareHero(data.hero || {});
                     recomputeNav(state);
-                    if (state.storage.step === 'game') {
-                        state.storage.step = 'world';
-                    }
                 })
                 .catch(function (error) {
                     state.failure = error.message;

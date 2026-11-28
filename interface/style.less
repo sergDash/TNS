@@ -11,6 +11,20 @@
     у body остаётся, это не отступ между блоками.
 
     Цвета — переменные Less. В разметке и JS конкретных цветов нет.
+
+    Адаптация к ширине экрана работает сама, без медиазапросов: сетки
+    карточек и миров заданы repeat(auto-fit, minmax(...)), строки собраны
+    через flex-wrap, панель ограничена сверху и ниже границы тянется по
+    окну. На широком экране это три колонки и одна строка навигации, на
+    узком — одна колонка и перенос вкладок. Проверено на окне 500 px:
+    горизонтальной прокрутки нет.
+
+    Что адаптация не лечит и что стоит подправить, когда дойдут руки:
+    внутренние поля панели (32 px) на узком экране оставляют тексту около
+    390 px при окне 500 px; заголовок 30 px для такой ширины крупноват;
+    навигация рвётся на две строки посередине списка. Один медиазапрос на
+    узкие экраны — поля панели, отступы вкладок, размер заголовка — снимает
+    это, не трогая разметку и данные.
 */
 
 @bg: #101418;
@@ -81,9 +95,14 @@ body {
     margin: 0;
     min-height: 100vh;
     display: grid;
+    // Ширина панели задаётся треком, а не содержимым экрана. При автотреке
+    // панель сжималась под короткий текст: на «Чате» она была уже, чем на
+    // «Моделях», и при переходе между вкладками прыгала по ширине.
+    grid-template-columns: minmax(0, 1044px);
     // Верхнее выравнивание: панель стала длинной и в центре по вертикали
     // уезжала бы за верхний край окна.
-    place-items: start center;
+    place-items: start stretch;
+    justify-content: center;
     padding: 24px;
     background: @bg;
     color: @text;
@@ -93,19 +112,21 @@ body {
 .panel {
     .surface();
 
+    box-sizing: border-box;
     display: grid;
     gap: 20px;
     align-content: start;
+    // Ширина трека включает поля и рамку панели, поэтому ширина 100%
+    // даёт одинаковый размер на всех экранах.
     width: 100%;
-    // Ширина панели задана явно: карточки моделей раскладываются в ряд,
-    // а не собираются в столбец по ширине содержимого.
-    max-width: 980px;
     padding: 32px;
 
-    // Шапка: заголовок и вводный абзац.
-    .head {
+    // Начало: название игры и вводный абзац. Отдельный экран, поэтому
+    // разделительной линии, как у секций, здесь нет.
+    .start {
         display: grid;
         gap: 12px;
+        align-content: start;
     }
 
     .title {
@@ -284,43 +305,45 @@ body {
         }
     }
 
-    // Шаги: два пункта, текущий выделен, пройденный можно нажать.
-    .steps {
-        .row(8px);
+    // Навигация: одна на настройку и игру. Текущий экран обведён, пункт без
+    // доступных данных приглушён и не нажимается; пункт без экрана тоже
+    // приглушён и честно подписан «Появится позже».
+    .tabs {
+        .row(4px);
 
         flex-wrap: wrap;
+        padding-bottom: 10px;
+        border-bottom: 1px solid @border;
     }
 
-    .step {
-        padding: 4px 10px;
-        border: 1px solid @border;
-        border-radius: 999px;
-        color: @text-muted;
-        font-size: 13px;
-        // Курсор-рука обещает переход и стоит только у шага, куда можно
-        // попасть. Недоступный шаг остаётся обычным текстом, поэтому вид
-        // и поведение совпадают.
-        cursor: default;
+    .tab {
+        padding: 6px 12px;
+        border: 1px solid transparent;
+        border-radius: 8px;
+        background: none;
+        color: @text;
+        font: inherit;
+        font-size: 14px;
+        cursor: pointer;
 
-        &.link {
-            cursor: pointer;
-        }
-
-        &.off {
-            opacity: 0.5;
+        &:hover {
+            color: @accent;
         }
 
         &.current {
             border-color: @accent;
             color: @accent;
-            // Текущий шаг нажимать незачем: он уже открыт.
+            // Текущий экран нажимать незачем: он уже открыт.
             cursor: default;
         }
 
-        &.done {
-            border-color: fade(@ok, 40%);
-            color: @ok;
-            cursor: pointer;
+        &.off {
+            color: fade(@text-muted, 55%);
+            cursor: default;
+
+            &:hover {
+                color: fade(@text-muted, 55%);
+            }
         }
     }
 
@@ -604,52 +627,12 @@ body {
         text-transform: uppercase;
     }
 
-    // Экран игры: верхняя панель, панель персонажа и чат.
-    .game {
+    // Экран игры: панель персонажа и чат. Навигация у страницы общая,
+    // поэтому отдельной панели у этого экрана нет.
+    .chat-screen {
         display: grid;
         gap: 14px;
         align-content: start;
-    }
-
-    // Верхняя панель как в старой версии: пункты меню одной строкой.
-    // Пройдя по доступному пункту, игрок попадает в свой экран; недоступный
-    // приглушён и не нажимается.
-    .game-bar {
-        .row(4px);
-
-        flex-wrap: wrap;
-        padding-bottom: 10px;
-        border-bottom: 1px solid @border;
-    }
-
-    .game-tab {
-        padding: 6px 12px;
-        border: 1px solid transparent;
-        border-radius: 8px;
-        background: none;
-        color: @text;
-        font: inherit;
-        font-size: 14px;
-        cursor: pointer;
-
-        &:hover {
-            color: @accent;
-        }
-
-        &.current {
-            border-color: @accent;
-            color: @accent;
-            cursor: default;
-        }
-
-        &.off {
-            color: fade(@text-muted, 55%);
-            cursor: default;
-
-            &:hover {
-                color: fade(@text-muted, 55%);
-            }
-        }
     }
 
     // Панель персонажа над чатом: имя и характеристики. Пустая панель
