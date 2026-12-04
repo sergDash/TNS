@@ -94,6 +94,40 @@ func TestActivityCounts(t *testing.T) {
 	}
 }
 
+// TestActivityIgnoresUpdates — маршрут обновлений не считается действием
+// человека. Иначе открытый канал запирал бы фоновую работу, чьи обновления
+// он показывает.
+func TestActivityIgnoresUpdates(t *testing.T) {
+	s := New("127.0.0.1:0", fstest.MapFS{})
+	a := &activityFake{}
+	s.SetActivity(a)
+
+	s.HTTPUpdates("GET", "/api/updates", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "data: 1\n\n")
+	}))
+
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/updates", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("поток: код %d", rec.Code)
+	}
+	if rec.Body.String() != "data: 1\n\n" {
+		t.Fatalf("тело потока: %q", rec.Body.String())
+	}
+	if a.begins != 0 || a.ends != 0 {
+		t.Fatalf("поток прошёл через учёт: начал=%d завершил=%d", a.begins, a.ends)
+	}
+
+	// Сырой маршрут по-прежнему считается: по нему скачивают файл
+	// и просят выдать ответ частями.
+	s.HTTPRaw("GET", "/api/raw", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	rawRec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rawRec, httptest.NewRequest(http.MethodGet, "/api/raw", nil))
+	if a.begins != 1 || a.ends != 1 {
+		t.Fatalf("сырой маршрут: начал=%d завершил=%d", a.begins, a.ends)
+	}
+}
+
 // TestActivityIgnoresStatic — загрузка статики не считается активностью:
 // иначе открытая вкладка откладывала бы фоновую работу навсегда.
 func TestActivityIgnoresStatic(t *testing.T) {

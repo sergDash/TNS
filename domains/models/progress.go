@@ -14,10 +14,12 @@ type progress struct {
 }
 
 const (
-	stateWaiting = "ждёт"
-	stateRunning = "качается"
-	stateDone    = "готово"
-	stateFailed  = "ошибка"
+	// Состояния загрузки — значения данных, а не подписи экрана: экран
+	// выбирает текст по ключу состояния из словаря, поэтому здесь латиница.
+	stateWaiting = "waiting"
+	stateRunning = "running"
+	stateDone    = "done"
+	stateFailed  = "failed"
 )
 
 // progressStore — прогресс загрузок. Живёт в памяти модуля: очередь хранит

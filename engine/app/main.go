@@ -33,6 +33,7 @@ import (
 	"tns/engine/httpapi"
 	"tns/engine/jobs"
 	"tns/engine/journal"
+	"tns/engine/lang"
 	"tns/engine/process"
 	"tns/engine/schedule"
 	"tns/engine/service"
@@ -101,11 +102,20 @@ func runCommand(cfg config.HTTPAPI, args []string) int {
 	commands := process.NewRegistry()
 	evReg := events.NewRegistry()
 
+	// Словари открываются и в режиме команды: модулю может понадобиться
+	// фраза для ответа или записи в журнал. Служб и маршрутов здесь нет.
+	catalog, err := openCatalog(cfg)
+	if err != nil {
+		log.Printf("словари: %v", err)
+		return 1
+	}
+
 	// Служебных зависимостей в команде нет: службы не поднимаются, поэтому
 	// список состояний пуст, а службы событий нет вовсе.
 	modules, err := buildModules(deps{
 		disp:     disp,
 		journal:  jw,
+		lang:     catalog,
 		states:   func() []service.State { return nil },
 		events:   nil,
 		slot:     gate.New(1),
@@ -179,6 +189,14 @@ func runServer(cfg config.HTTPAPI, webDir string) int {
 	srv := httpapi.New(cfg.Server.Addr, os.DirFS(dir))
 	srv.SetActivity(meter)
 	srv.SetJournal(jw)
+
+	// Словари открываются до служб: сломанный файл перевода должен быть виден
+	// при запуске, а не посреди работы страницы.
+	catalog, err := openCatalog(cfg)
+	if err != nil {
+		log.Printf("словари: %v", err)
+		return 1
+	}
 
 	// Пределы транспорта: медленный клиент не держит соединение, тело запроса
 	// не растёт без границы. Значения приходят настройкой, а не из кода.
@@ -258,6 +276,12 @@ func runServer(cfg config.HTTPAPI, webDir string) int {
 	commands := process.NewRegistry()
 	reg := &registry{api: srv, jobs: jobReg, events: evReg, commands: commands}
 
+	// Маршруты словаря объявляет сам механизм: словари — это движок, а не
+	// модуль, поэтому список модулей на них не влияет.
+	if catalog != nil {
+		catalog.Register(reg)
+	}
+
 	// Состав служб известен только после регистрации модулей, поэтому модулю
 	// передаётся функция: к моменту запроса группа уже собрана.
 	var services []service.Service
@@ -271,6 +295,7 @@ func runServer(cfg config.HTTPAPI, webDir string) int {
 	modules, err := buildModules(deps{
 		disp:     disp,
 		journal:  jw,
+		lang:     catalog,
 		states:   states,
 		events:   evSched,
 		slot:     slot,
@@ -420,6 +445,7 @@ func moduleNames(modules []core.Module) []string {
 type deps struct {
 	disp     *jobs.Dispatcher
 	journal  journal.Writer
+	lang     *lang.Catalog
 	states   func() []service.State
 	events   *events.Scheduler
 	slot     *gate.Gate
@@ -444,6 +470,22 @@ func buildModules(d deps) ([]core.Module, error) {
 	}
 
 	return []core.Module{healthModule, modelsModule, worldModule}, nil
+}
+
+// openCatalog открывает словари, если в настройках есть раздел lang.
+// Каталог читают обе стороны: маршруты отдают тексты странице, модули берут
+// из него фразы для ответов и записей. Отсутствие раздела означает, что
+// переводов нет вовсе.
+func openCatalog(cfg config.HTTPAPI) (*lang.Catalog, error) {
+	if cfg.Lang == nil {
+		return nil, nil
+	}
+	catalog, err := lang.Open(cfg.Lang.Dir, cfg.Lang.Base)
+	if err != nil {
+		return nil, err
+	}
+	log.Printf("словари: %s, базовый язык %s", cfg.Lang.Dir, catalog.Base())
+	return catalog, nil
 }
 
 // resolveDir выбирает каталог интерфейса.
@@ -484,6 +526,7 @@ func checkIndex(dir string) error {
 type httpRegistrar interface {
 	HTTP(method, path string, h core.Handler)
 	HTTPRaw(method, path string, h http.Handler)
+	HTTPUpdates(method, path string, h http.Handler)
 }
 
 // discardHTTP — пустой приёмник маршрутов для режима подкоманды.
@@ -492,6 +535,8 @@ type discardHTTP struct{}
 func (discardHTTP) HTTP(string, string, core.Handler) {}
 
 func (discardHTTP) HTTPRaw(string, string, http.Handler) {}
+
+func (discardHTTP) HTTPUpdates(string, string, http.Handler) {}
 
 // registry собирает возможности модуля: маршруты уходят HTTP-службе,
 // виды работ — реестру работ, сроки событий — реестру событий, службы —
@@ -510,6 +555,10 @@ func (r *registry) HTTP(method, path string, h core.Handler) {
 
 func (r *registry) HTTPRaw(method, path string, h http.Handler) {
 	r.api.HTTPRaw(method, path, h)
+}
+
+func (r *registry) HTTPUpdates(method, path string, h http.Handler) {
+	r.api.HTTPUpdates(method, path, h)
 }
 
 func (r *registry) Job(kind string, spec jobs.Spec) error {

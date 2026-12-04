@@ -66,13 +66,13 @@ func (module) Name() string { return "models" }
 func (m module) Register(r core.Registry) error {
 	r.HTTP("GET", "/api/models", m.state)
 	r.HTTP("POST", "/api/models/download", m.start)
-	r.HTTPRaw("GET", "/api/models/events", http.HandlerFunc(m.events))
+	r.HTTPUpdates("GET", "/api/models/events", http.HandlerFunc(m.events))
 
-	// Загрузка идёт интерактивным классом: пока открыт поток прогресса,
-	// процесс занят запросом, и фоновую работу разборщик не берёт. Модель
-	// генерации при этом не занята, поэтому ходу загрузка не мешает.
+	// Загрузка — фоновая работа: порога простоя у этих видов нет, поэтому
+	// разборщик берёт её сразу. Поток прогресса действием человека не
+	// считается, иначе открытый канал запирал бы работу, чьи обновления
+	// он показывает.
 	if err := r.Job(string(kindModel), jobs.Spec{
-		Class:       jobs.ClassInteractive,
 		Handler:     m.modelJob,
 		MaxAttempts: 3,
 		Backoff:     5 * time.Second,
@@ -80,7 +80,6 @@ func (m module) Register(r core.Registry) error {
 		return err
 	}
 	return r.Job(string(kindServer), jobs.Spec{
-		Class:       jobs.ClassInteractive,
 		Handler:     m.serverJob,
 		MaxAttempts: 3,
 		Backoff:     5 * time.Second,
@@ -163,7 +162,6 @@ func (m module) tasks(selection map[string]string) ([]task, error) {
 			title: m.catalog.Server.Title,
 			request: jobs.Request{
 				Kind:    kindServer,
-				Class:   jobs.ClassInteractive,
 				Key:     serverKey,
 				Payload: serverTask{URL: m.catalog.Server.Source, SHA: m.catalog.Server.SHA256, Title: m.catalog.Server.Title},
 			},
@@ -192,9 +190,8 @@ func (m module) tasks(selection map[string]string) ([]task, error) {
 			key:   key,
 			title: variant.Title,
 			request: jobs.Request{
-				Kind:  kindModel,
-				Class: jobs.ClassInteractive,
-				Key:   key,
+				Kind: kindModel,
+				Key:  key,
 				Payload: modelTask{
 					Role:  string(slot.Role),
 					ID:    variant.ID,

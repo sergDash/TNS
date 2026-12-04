@@ -1,13 +1,17 @@
 {
   "server": {
     "addr": "127.0.0.1:8720",
-    "open": false,
+    "open": true,
     "readHeaderTimeout": "5s",
     "idleTimeout": "60s",
     "maxBody": 1048576
   },
   "interface": {
     "dir": "interface"
+  },
+  "lang": {
+    "dir": "lang",
+    "base": "ru-RU"
   },
   "store": {
     "path": "data/store.json"

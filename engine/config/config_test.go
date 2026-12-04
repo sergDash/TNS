@@ -185,6 +185,52 @@ func TestJournalSettings(t *testing.T) {
 	}
 }
 
+// TestLangSettings — раздел lang необязателен, а его пустые поля получают
+// умолчания: раздел без полей означает «переводы включены с обычным
+// каталогом и русским языком».
+func TestLangSettings(t *testing.T) {
+	without := write(t, `{
+		"server": {"addr": "127.0.0.1:9000"},
+		"interface": {"dir": "interface"},
+		"store": {"path": "data/store.json"}
+	}`)
+	c, err := LoadHTTPAPI(without)
+	if err != nil {
+		t.Fatalf("без раздела: %v", err)
+	}
+	if c.Lang != nil {
+		t.Fatalf("раздел без настройки: %+v", c.Lang)
+	}
+
+	empty := write(t, `{
+		"server": {"addr": "127.0.0.1:9000"},
+		"interface": {"dir": "interface"},
+		"lang": {},
+		"store": {"path": "data/store.json"}
+	}`)
+	c, err = LoadHTTPAPI(empty)
+	if err != nil {
+		t.Fatalf("пустой раздел: %v", err)
+	}
+	if c.Lang == nil || c.Lang.Dir != DefaultLangDir || c.Lang.Base != DefaultLangBase {
+		t.Fatalf("умолчания: %+v", c.Lang)
+	}
+
+	given := write(t, `{
+		"server": {"addr": "127.0.0.1:9000"},
+		"interface": {"dir": "interface"},
+		"lang": {"dir": "lang/ru-RU", "base": "ru-RU"},
+		"store": {"path": "data/store.json"}
+	}`)
+	c, err = LoadHTTPAPI(given)
+	if err != nil {
+		t.Fatalf("заданный раздел: %v", err)
+	}
+	if c.Lang.Dir != "lang/ru-RU" {
+		t.Fatalf("каталог: %+v", c.Lang)
+	}
+}
+
 // TestTransportSettings — сроки транспорта читаются и проверяются: опечатка
 // в сроке и отрицательный предел тела дают ошибку.
 func TestTransportSettings(t *testing.T) {

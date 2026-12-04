@@ -38,7 +38,17 @@ $(function () {
     // транспорт, а не данные страницы.
     var events = null;
 
-    var view = $('#app').state({
+    // initialState собирается отдельным объектом, а не прямо в .state(...):
+    // словарь читается до первой отрисовки, а view.state появляется только
+    // после mount. Объект на этом этапе обычный; wex делает его реактивным
+    // при mount, поэтому запись в него до отрисовки ничего не теряет.
+    var initialState = {
+        // texts — словарь переводов по контекстам, lang — фактический язык
+        // ответа. Шаблон выводит подписи из texts, поэтому страница
+        // монтируется после того, как словарь прочитан.
+        texts: {},
+        lang: '',
+        langError: '',
         // storage — значения, которые wex держит в localStorage: вкладка и
         // открытая форма мира переживают обновление страницы. Первый экран —
         // «Начало» с названием и описанием игры.
@@ -47,7 +57,7 @@ $(function () {
         // доступны всегда, «Чат» — когда есть открытый мир. Пункт навигации
         // и кнопка на карточке читают одно поле, поэтому не разойдутся.
         nav: { chat: false },
-        models: { server: { found: false, title: '', path: '' }, slots: [], disk: { freeBytes: 0 } },
+        models: { server: { found: false, title: '', path: '', pendingText: '' }, slots: [], disk: { freeBytes: 0 } },
         plan: { bytes: 0, text: '—', status: '—', ramGb: 0, ramText: '—', enough: true, paths: [] },
         world: {
             genres: [], orders: [], ratings: [], modes: [],
@@ -67,7 +77,79 @@ $(function () {
         downloads: { active: false, items: [] },
         diskText: '—',
         failure: ''
-    });
+    };
+
+    var view = $('#app').state(initialState);
+
+    // word берёт текст из словаря по контексту и ключу. Если ключа нет,
+    // возвращается запасное значение: строка на экране лучше пустого места,
+    // а расхождение словарей видно по ответу словаря в поле missing.
+    function word(texts, context, key, fallback) {
+        var group = texts[context];
+
+        if (group && typeof group[key] === 'string' && group[key] !== '') {
+            return group[key];
+        }
+        return fallback;
+    }
+
+    // fill подставляет значения по местам {1}, {2} в самом тексте словаря.
+    // Склеивать «начало + число + хвост» нельзя: в другом языке порядок слов
+    // другой, и хвост оказался бы не там.
+    function fill(template, values) {
+        var out = String(template);
+
+        for (var i = 0; i < values.length; i++) {
+            out = out.split('{' + (i + 1) + '}').join(values[i]);
+        }
+        return out;
+    }
+
+    // checkTexts ищет в шаблоне обращения вида texts.<контекст>.<ключ> и
+    // называет те, которых нет в словаре. Пропавший текст не виден взглядом:
+    // {{ }} на пустом значении даёт пустое место. Список попадает в строку
+    // отказа, поэтому опечатка в ключе или забытый контекст видны при
+    // открытии страницы.
+    function checkTexts(template, texts) {
+        var found = template.match(/texts\.[a-z0-9_]+\.[a-z0-9_]+/g) || [];
+        var seen = {};
+        var missing = [];
+
+        for (var i = 0; i < found.length; i++) {
+            var path = found[i];
+            if (seen[path]) {
+                continue;
+            }
+            seen[path] = true;
+
+            var parts = path.split('.');
+            var group = texts[parts[1]];
+            var value = group ? group[parts[2]] : '';
+            if (!value) {
+                missing.push(parts[1] + '.' + parts[2]);
+            }
+        }
+        return missing;
+    }
+
+    // loadLang читает словарь до первой отрисовки. Язык берётся из адреса
+    // (?lang=en-GB), иначе — базовый из каталога. Сервер сам сводит незнакомый
+    // язык к знакомому и называет в ответе фактический, поэтому <html lang>
+    // ставится по ответу, а не по запросу: страница не должна заявлять язык,
+    // на котором текста нет.
+    function loadLang(state) {
+        var wanted = new URLSearchParams(window.location.search).get('lang') || '';
+
+        return call('/api/lang').then(function (catalog) {
+            var code = wanted || catalog.base;
+
+            return call('/api/lang/' + encodeURIComponent(code)).then(function (bundle) {
+                state.texts = bundle.texts;
+                state.lang = bundle.lang;
+                document.documentElement.lang = bundle.lang;
+            });
+        });
+    }
 
     // humanBytes показывает размер так, как его читают в каталоге: гигабайты
     // и терабайты с одним знаком, остальное целыми мегабайтами. Запятая —
@@ -104,7 +186,11 @@ $(function () {
     // и памяти, чтобы шаблон ничего не считал. По умолчанию выбрана
     // установленная модель, а если её нет — первый вариант каталога: он
     // самый экономный по памяти.
-    function prepareModels(data) {
+    //
+    // Подписи берутся из словаря: шаблон выводит готовые строки, поэтому
+    // склонения и порядок слов остаются делом языка, а не разметки.
+    function prepareModels(state, data) {
+        var texts = state.texts;
         var slots = [];
 
         for (var i = 0; i < data.slots.length; i++) {
@@ -124,7 +210,8 @@ $(function () {
                     ramGb: v.ramGb,
                     installed: v.installed,
                     sizeText: (v.approx ? '≈ ' : '') + humanBytes(v.bytes),
-                    ramText: humanRAM(v.ramGb)
+                    ramText: humanRAM(v.ramGb),
+                    ramLabel: fill(word(texts, 'models', 'ram', 'память ≈ {1}'), [humanRAM(v.ramGb)])
                 });
                 if (v.installed && !installed) {
                     installed = v.id;
@@ -140,34 +227,44 @@ $(function () {
                 variants: variants
             });
         }
-        return { server: data.server, slots: slots, disk: data.disk };
+
+        // Сервер ещё не скачан: в строке стоит его название и обещание
+        // скачать вместе с моделями. Размер архива к этому моменту неизвестен.
+        var server = data.server;
+        server.pendingText = fill(word(texts, 'models', 'server_pending', '{1} — скачается вместе с моделями'), [server.title]);
+
+        return { server: server, slots: slots, disk: data.disk };
     }
 
     // progressRow — одна строка полосы. Живой прогресс главнее: если по
     // ключу пришли байты, показывается он. Иначе установленное — «готово»
     // с полной полосой, а недостающее — прочерк: блок не прыгает и с
     // первого экрана видно, где что будет.
-    function progressRow(title, key, installed, bytes, live) {
+    function progressRow(title, key, installed, bytes, live, texts) {
         var item = live[key];
+        var dash = word(texts, 'common', 'dash', '—');
 
         if (item) {
             // «Готово» рисуется полной полосой даже когда размер неизвестен
             // (у сервера архив уже удалён, и его байтов не осталось).
             var percent = 0;
-            var text = '—';
+            var text = dash;
 
-            if (item.state === 'готово') {
+            if (item.state === 'done') {
                 percent = 100;
             } else if (item.total > 0) {
                 percent = Math.round(item.done * 100 / item.total);
             }
             if (item.total > 0) {
-                text = humanBytes(item.done) + ' из ' + humanBytes(item.total);
+                text = fill(word(texts, 'models', 'progress', '{1} из {2}'),
+                    [humanBytes(item.done), humanBytes(item.total)]);
             }
             return {
                 key: key,
                 title: title,
-                state: item.state,
+                // Состояние — значение данных (waiting, running, done,
+                // failed); подпись выбирается словарём по ключу.
+                state: word(texts, 'models', 'state_' + item.state, item.state),
                 error: item.error || '',
                 percent: percent,
                 progressText: text
@@ -178,13 +275,13 @@ $(function () {
             return {
                 key: key,
                 title: title,
-                state: 'готово',
+                state: word(texts, 'models', 'state_done', 'готово'),
                 error: '',
                 percent: 100,
-                progressText: bytes > 0 ? humanBytes(bytes) : '—'
+                progressText: bytes > 0 ? humanBytes(bytes) : dash
             };
         }
-        return { key: key, title: title, state: '—', error: '', percent: 0, progressText: '—' };
+        return { key: key, title: title, state: dash, error: '', percent: 0, progressText: dash };
     }
 
     // renderProgress собирает строки под текущий выбор: сервер первой
@@ -200,7 +297,7 @@ $(function () {
         }
 
         rows.push(progressRow(state.models.server.title, state.models.server.key,
-            state.models.server.found, state.models.server.bytes, live));
+            state.models.server.found, state.models.server.bytes, live, state.texts));
 
         for (i = 0; i < state.models.slots.length; i++) {
             var slot = state.models.slots[i];
@@ -218,7 +315,7 @@ $(function () {
             if (!chosen) {
                 continue;
             }
-            rows.push(progressRow(chosen.title, chosen.key, chosen.installed, chosen.bytes, live));
+            rows.push(progressRow(chosen.title, chosen.key, chosen.installed, chosen.bytes, live, state.texts));
         }
 
         state.downloads = { active: state.downloads.active, items: rows };
@@ -249,7 +346,8 @@ $(function () {
     // приходят данными, а умолчания выставлены здесь, чтобы форма сразу
     // была заполнена и её можно было отправить. Миры приходят карточками;
     // открытый мир ищется среди них по пометке.
-    function prepareWorld(data) {
+    function prepareWorld(state, data) {
+        var texts = state.texts;
         var genre = pickDefault(data.genres, 'фэнтези');
         var order = pickDefault(data.socialOrders, 'феодализм');
         var mode = pickDefault(data.travelModes, 'вымышленная');
@@ -264,7 +362,7 @@ $(function () {
         var active = null;
         var source = data.worlds || [];
         for (var j = 0; j < source.length; j++) {
-            var card = prepareCard(source[j]);
+            var card = prepareCard(source[j], texts);
             list.push(card);
             if (card.active) {
                 active = card;
@@ -287,19 +385,21 @@ $(function () {
     // prepareCard переводит настройки мира в вид для карточки: строки
     // сведений собираются здесь, шаблон только выводит их. Так же мир
     // выглядел в старой версии: имя, сведения, состояние героя и действия.
-    function prepareCard(card) {
+    function prepareCard(card, texts) {
         var meta = [];
         if (card.created_at) {
-            meta.push('рождён ' + formatDate(card.created_at));
+            meta.push(fill(word(texts, 'worlds', 'meta_born', 'рождён {1}'), [formatDate(card.created_at)]));
         }
         meta.push(card.social_order);
-        meta.push('карта: ' + card.travel_mode);
+        meta.push(fill(word(texts, 'worlds', 'meta_map', 'карта: {1}'), [card.travel_mode]));
         meta.push(card.censorship);
 
         var hero = card.hero || null;
-        var heroText = 'Герой не рождён';
+        var heroText = word(texts, 'worlds', 'hero_none', 'Герой не рождён');
         if (hero) {
-            heroText = hero.name ? 'Герой «' + hero.name + '»' : 'Герой рождён';
+            heroText = hero.name
+                ? fill(word(texts, 'worlds', 'hero_named', 'Герой «{1}»'), [hero.name])
+                : word(texts, 'worlds', 'hero_born', 'Герой рождён');
         }
 
         return {
@@ -461,7 +561,7 @@ $(function () {
         // Сервер идёт первым: он ложится отдельно от моделей, и по списку
         // путей видно, куда именно. Показывается и установленный: адрес
         // от этого не меняется, а блок должен быть на месте всегда.
-        paths.push({ title: 'Сервер', path: state.models.server.path });
+        paths.push({ title: word(state.texts, 'models', 'server_title', 'Сервер'), path: state.models.server.path });
 
         for (var i = 0; i < state.models.slots.length; i++) {
             var slot = state.models.slots[i];
@@ -500,12 +600,16 @@ $(function () {
         // Размер архива сервера ещё неизвестен: он уточняется при
         // скачивании, поэтому в итоге он назван словом, а не числом.
         if (!state.models.server.found) {
-            parts.push('сервер');
+            parts.push(word(state.texts, 'models', 'server_word', 'сервер'));
         }
 
         state.plan.bytes = bytes;
-        state.plan.text = parts.length ? parts.join(' + ') : 'всё уже на месте';
-        state.plan.status = parts.length ? 'скачать ' + parts.join(' + ') : 'всё на месте';
+        state.plan.text = parts.length
+            ? parts.join(' + ')
+            : word(state.texts, 'models', 'plan_ready', 'всё уже на месте');
+        state.plan.status = parts.length
+            ? fill(word(state.texts, 'models', 'status_download', 'скачать {1}'), [parts.join(' + ')])
+            : word(state.texts, 'models', 'status_ready', 'всё на месте');
         state.plan.ramGb = resident + generator;
         state.plan.ramText = humanRAM(resident + generator);
         state.plan.enough = state.models.disk.freeBytes >= bytes;
@@ -540,7 +644,7 @@ $(function () {
     function loadModels(state) {
         return call('/api/models')
             .then(function (data) {
-                state.models = prepareModels(data);
+                state.models = prepareModels(state, data);
                 state.diskText = humanBytes(data.disk.freeBytes);
                 state.progress = data.downloads.items;
                 state.downloads = { active: data.downloads.active, items: [] };
@@ -561,7 +665,7 @@ $(function () {
     function loadWorld(state) {
         return call('/api/world')
             .then(function (data) {
-                state.world = prepareWorld(data);
+                state.world = prepareWorld(state, data);
                 state.hero = prepareHero(data.hero || {});
                 recomputeNav(state);
             })
@@ -573,6 +677,12 @@ $(function () {
     // openEvents подписывается на поток прогресса. Поток закрывается сам,
     // когда загрузок не осталось: тогда каталог перечитывается, и на экране
     // появляются отметки «уже на месте».
+    //
+    // Ошибка не равна отказу. Пока соединение в CONNECTING, EventSource сам
+    // переподключается: так выглядит перезагрузка вкладки и короткий обрыв
+    // сети. Закрывать поток в этот момент значило бы требовать от игрока
+    // ручного вмешательства там, где клиент справляется сам. Сообщение об
+    // отказе появляется только когда браузер сдался (CLOSED).
     function openEvents(state) {
         if (events) {
             return;
@@ -598,10 +708,15 @@ $(function () {
             if (!events) {
                 return;
             }
+            if (events.readyState === EventSource.CONNECTING) {
+                // Соединение восстанавливается: снимок придёт от сервера
+                // целиком, продолжать с номера нечего.
+                return;
+            }
             events.close();
             events = null;
             state.downloads.active = false;
-            state.failure = 'поток прогресса прерван';
+            state.failure = word(state.texts, 'models', 'stream_failed', 'поток прогресса прерван');
         };
     }
 
@@ -694,7 +809,7 @@ $(function () {
 
             call('/api/world/' + encodeURIComponent(slug) + '/active', { method: 'POST' })
                 .then(function (data) {
-                    state.world = prepareWorld(data);
+                    state.world = prepareWorld(state, data);
                     state.hero = prepareHero(data.hero || {});
                     recomputeNav(state);
                 })
@@ -939,5 +1054,26 @@ $(function () {
         });
     });
 
-    view.mount();
+    // Словарь читается до mount: шаблон выводит подписи из стейта, и
+    // показать пустые подписи, чтобы через миг заменить их текстом, хуже
+    // короткой паузы. Отказ словаря страницу не снимает — подписи останутся
+    // пустыми, а причина видна отдельной строкой; общий failure для этого
+    // не годится, его стирает успешный снимок данных.
+    loadLang(initialState)
+        .catch(function (error) {
+            initialState.langError = fill(
+                word(initialState.texts, 'common', 'lang_failed', 'словарь не загружен: {1}'),
+                [error.message]
+            );
+        })
+        .then(function () {
+            // Проверка шаблона идёт после словаря и до отрисовки: успеть
+            // назвать пропуски раньше, чем человек увидит пустые места.
+            var template = document.getElementById('app').innerHTML;
+            var missing = checkTexts(template, initialState.texts);
+            if (missing.length && !initialState.langError) {
+                initialState.langError = 'нет текстов: ' + missing.join(', ');
+            }
+            view.mount();
+        });
 });

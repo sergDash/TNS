@@ -23,60 +23,51 @@
     <template id="app">
         <main class="panel">
             <p class="failure" w-if="failure">{{ failure }}</p>
+            <!-- Отказ словаря показывается отдельно: снимок данных стирает
+                 общий failure, а страница без подписей должна объяснить,
+                 что произошло. -->
+            <p class="failure" w-if="langError">{{ langError }}</p>
 
             <!-- Одна навигация на все экраны: и настройка, и игра.
                  Пункт без экрана приглушён, пункт без доступных данных
-                 не нажимается — так панель не обещает того, чего нет. -->
+                 не нажимается — так панель не обещает того, чего нет.
+                 Подписи приходят из словаря (lang/ru-RU/common.json):
+                 страница монтируется после того, как словарь прочитан. -->
             <nav class="tabs">
                 <button class="tab" w-on="click:goStart"
-                        w-class="{ 'current': storage.step === 'start' }">Начало</button>
+                        w-class="{ 'current': storage.step === 'start' }">{{ texts.common.nav_start }}</button>
                 <button class="tab" w-on="click:goModels"
-                        w-class="{ 'current': storage.step === 'models' }">Модели</button>
+                        w-class="{ 'current': storage.step === 'models' }">{{ texts.common.nav_models }}</button>
                 <button class="tab" w-on="click:goWorlds"
-                        w-class="{ 'current': storage.step === 'worlds' }">Миры</button>
-                <span class="tab off" title="Появится позже">История</span>
-                <span class="tab off" title="Появится позже">MCP</span>
+                        w-class="{ 'current': storage.step === 'worlds' }">{{ texts.common.nav_worlds }}</button>
+                <span class="tab off" title="{{ texts.common.soon }}">{{ texts.common.nav_history }}</span>
+                <span class="tab off" title="{{ texts.common.soon }}">{{ texts.common.nav_mcp }}</span>
                 <button class="tab" w-on="click:goSettings"
-                        w-class="{ 'current': storage.step === 'settings' }">Настройки</button>
+                        w-class="{ 'current': storage.step === 'settings' }">{{ texts.common.nav_settings }}</button>
                 <button class="tab" w-on="click:goChat"
-                        w-class="{ 'current': storage.step === 'chat', 'off': !nav.chat }">Чат</button>
+                        w-class="{ 'current': storage.step === 'chat', 'off': !nav.chat }">{{ texts.common.nav_chat }}</button>
             </nav>
 
             <!-- Начало: название игры и вводное описание. Раньше шапка
                  висела над всеми экранами; теперь это отдельный экран,
                  чтобы описание читалось один раз, а не мешало работе. -->
             <section class="start" w-if="storage.step === 'start'">
-                <h1 class="title">TrueNeverStory</h1>
-                <p class="lead">
-                    Мир, который отвечает текстом. Для первого запуска нужны
-                    три модели и llama.cpp: всё работает на этом компьютере,
-                    и текст никуда не отправляется.
-                </p>
+                <h1 class="title">{{ texts.common.title }}</h1>
+                <p class="lead">{{ texts.common.lead }}</p>
             </section>
 
             <section class="block" w-if="storage.step === 'models'">
                 <h2 class="caption">
-                    Скачивание моделей
+                    {{ texts.models.caption }}
                     <span class="engine">domains/models</span>
                 </h2>
-                <p class="note">
-                    Для игры нужны три модели и сервер. Сервер — это
-                    llama.cpp: он запускает модели локально, текст никуда не
-                    отправляется. Модели разные: одна пишет прозу, вторая
-                    понимает смысл ваших реплик, третья разбирает начало
-                    главы.
-                </p>
-                <p class="note">
-                    Выберите, что скачивать. Модель занимает место и на диске,
-                    и в памяти при работе. Понимание нужно постоянно, поэтому
-                    его вариант выбирают по памяти компьютера; писать может
-                    только одна модель за раз.
-                </p>
+                <p class="note">{{ texts.models.note_models }}</p>
+                <p class="note">{{ texts.models.note_choice }}</p>
 
                 <p class="server" w-class="{ 'ok': models.server.found }">
                     <span class="dot"></span>
-                    <span w-if="models.server.found">Сервер на месте: {{ models.server.path }}</span>
-                    <span w-if="!models.server.found">{{ models.server.title }} — скачается вместе с моделями</span>
+                    <span w-if="models.server.found">{{ texts.models.server_found }} {{ models.server.path }}</span>
+                    <span w-if="!models.server.found">{{ models.server.pendingText }}</span>
                 </p>
 
                 <div class="cards">
@@ -92,22 +83,22 @@
                              data-role="{{ slot.role }}" data-variant="{{ v.id }}"
                              w-on="click:chooseVariant">
                             <span class="title">{{ v.title }}</span>
-                            <span class="meta">{{ v.installed ? 'уже на месте' : v.sizeText }}</span>
-                            <span class="meta">память ≈ {{ v.ramText }}</span>
+                            <span class="meta">{{ v.installed ? texts.models.installed : v.sizeText }}</span>
+                            <span class="meta">{{ v.ramLabel }}</span>
                         </div>
                     </article>
                 </div>
 
                 <div class="plan">
-                    <p><span class="hint">Память при работе</span> ≈ {{ plan.ramText }}</p>
+                    <p><span class="hint">{{ texts.models.plan_ram }}</span> ≈ {{ plan.ramText }}</p>
                     <p w-class="{ 'error': !plan.enough }">
-                        <span class="hint">Свободно на диске</span> {{ diskText }}
-                        <span w-if="!plan.enough">— этого мало</span>
+                        <span class="hint">{{ texts.models.plan_disk }}</span> {{ diskText }}
+                        <span w-if="!plan.enough">{{ texts.models.disk_short }}</span>
                     </p>
                 </div>
 
                 <div class="paths" w-if="plan.paths.length">
-                    <p class="label">Куда</p>
+                    <p class="label">{{ texts.models.where }}</p>
                     <p class="path" w-for="row in plan.paths traceby row.title">
                         <span class="title">{{ row.title }}</span>
                         <code>{{ row.path }}</code>
@@ -115,7 +106,7 @@
                 </div>
 
                 <div class="downloads">
-                    <p class="label">Загрузка</p>
+                    <p class="label">{{ texts.models.downloads }}</p>
                     <div class="download" w-for="row in downloads.items traceby row.key">
                         <div class="head">
                             <span class="title">{{ row.title }}</span>
@@ -130,7 +121,7 @@
                 <div class="actions">
                     <button class="button" w-on="click:startDownload"
                             w-disabled="downloads.active || (!plan.bytes && models.server.found)">
-                        Скачать выбранные
+                        {{ texts.models.button_download }}
                     </button>
                     <span class="status" w-class="{ 'ok': !plan.bytes && models.server.found }">{{ plan.status }}</span>
                 </div>
@@ -138,12 +129,11 @@
 
             <section class="block" w-if="storage.step === 'worlds'">
                 <h2 class="caption">
-                    Настройка мира
+                    {{ texts.worlds.caption }}
                     <span class="engine">domains/world</span>
                 </h2>
                 <p class="note" w-if="!world.list.length || storage.form">
-                    Отвечать долго не нужно: названия, нескольких слов о мире
-                    и выбора из списков хватит. Всё остальное уточнится позже.
+                    {{ texts.worlds.note }}
                 </p>
 
                 <!-- Миры карточками, как в старой версии: имя с пометкой,
@@ -152,15 +142,15 @@
                 <div class="worlds" w-if="world.list.length && !storage.form">
                     <div class="world-new" w-on="click:newWorld">
                         <span class="world-new-plus">+</span>
-                        <span class="world-new-title">Создать мир</span>
-                        <span class="world-new-hint">Анкета откроется здесь</span>
+                        <span class="world-new-title">{{ texts.worlds.new_title }}</span>
+                        <span class="world-new-hint">{{ texts.worlds.new_hint }}</span>
                     </div>
 
                     <article class="world-card" w-for="w in world.list traceby w.slug"
                              w-class="{ 'active': w.active }">
                         <div class="world-head">
                             <span class="world-title">{{ w.title }}</span>
-                            <span class="world-badge" w-if="w.active">Активен</span>
+                            <span class="world-badge" w-if="w.active">{{ texts.worlds.badge_active }}</span>
                         </div>
                         <p class="world-meta">{{ w.meta }}</p>
                         <div class="chips">
@@ -169,35 +159,35 @@
                         <p class="world-status" w-class="{ 'ok': w.hero }">{{ w.heroText }}</p>
                         <div class="line" w-if="!w.active">
                             <button class="button" w-on="click:switchWorld"
-                                    data-slug="{{ w.slug }}">Активировать</button>
+                                    data-slug="{{ w.slug }}">{{ texts.worlds.activate }}</button>
                         </div>
                     </article>
                 </div>
 
                 <div class="form" w-if="storage.form || !world.list.length">
                     <div class="field">
-                        <span class="label">Название мира</span>
-                        <input class="input" w-bind="world.title" placeholder="Тёмное королевство">
+                        <span class="label">{{ texts.worlds.field_title }}</span>
+                        <input class="input" w-bind="world.title" placeholder="{{ texts.worlds.placeholder_title }}">
                         <p class="reason">{{ world.errors.title }}</p>
                     </div>
 
                     <div class="field">
-                        <span class="label">Адрес мира</span>
-                        <input class="input" w-bind="world.slug" placeholder="dark-realm">
-                        <p class="hint">Латиницей, цифрами и дефисом: так мир называется в файлах.</p>
+                        <span class="label">{{ texts.worlds.field_slug }}</span>
+                        <input class="input" w-bind="world.slug" placeholder="{{ texts.worlds.placeholder_slug }}">
+                        <p class="hint">{{ texts.worlds.hint_slug }}</p>
                         <p class="reason">{{ world.errors.slug }}</p>
                     </div>
 
                     <div class="field">
-                        <span class="label">О чём история</span>
+                        <span class="label">{{ texts.worlds.field_synopsis }}</span>
                         <textarea class="input" rows="3" w-bind="world.synopsis"
-                                  placeholder="Король умер, наследник пропал. Страна ждёт."></textarea>
-                        <p class="hint">Одно-три предложения: это не план, а заявка.</p>
+                                  placeholder="{{ texts.worlds.placeholder_synopsis }}"></textarea>
+                        <p class="hint">{{ texts.worlds.hint_synopsis }}</p>
                         <p class="reason">{{ world.errors.synopsis }}</p>
                     </div>
 
                     <div class="field">
-                        <span class="label">Жанры</span>
+                        <span class="label">{{ texts.worlds.field_genres }}</span>
                         <div class="chips">
                             <span class="chip" w-for="item in world.genres traceby item.title"
                                   w-class="{ 'on': item.on }" data-value="{{ item.title }}"
@@ -207,7 +197,7 @@
                     </div>
 
                     <div class="field">
-                        <span class="label">Строй мира</span>
+                        <span class="label">{{ texts.worlds.field_order }}</span>
                         <div class="chips">
                             <span class="chip" w-for="item in world.orders traceby item.title"
                                   w-class="{ 'on': item.on }" data-list="orders" data-value="{{ item.title }}"
@@ -217,7 +207,7 @@
                     </div>
 
                     <div class="field">
-                        <span class="label">Карта мира</span>
+                        <span class="label">{{ texts.worlds.field_map }}</span>
                         <div class="chips">
                             <span class="chip" w-for="item in world.modes traceby item.title"
                                   w-class="{ 'on': item.on }" data-list="modes" data-value="{{ item.title }}"
@@ -227,19 +217,19 @@
                     </div>
 
                     <div class="field">
-                        <span class="label">Возрастной рейтинг</span>
+                        <span class="label">{{ texts.worlds.field_rating }}</span>
                         <div class="chips">
                             <span class="chip" w-for="item in world.ratings traceby item.title"
                                   w-class="{ 'on': item.on }" data-list="ratings" data-value="{{ item.title }}"
                                   w-on="click:pickOne">{{ item.title }}</span>
                         </div>
-                        <p class="hint">Рейтинг решает, какие слова не попадут в текст.</p>
+                        <p class="hint">{{ texts.worlds.hint_rating }}</p>
                         <p class="reason">{{ world.errors.censorship }}</p>
                     </div>
 
                     <div class="line">
-                        <button class="button" w-on="click:createWorld">Создать мир</button>
-                        <button class="button" w-if="world.list.length" w-on="click:cancelNew">Отмена создания</button>
+                        <button class="button" w-on="click:createWorld">{{ texts.worlds.button_create }}</button>
+                        <button class="button" w-if="world.list.length" w-on="click:cancelNew">{{ texts.worlds.button_cancel }}</button>
                     </div>
                 </div>
             </section>
@@ -248,10 +238,8 @@
                  Пустая страница, чтобы пункт вёл туда, куда обещает, и не
                  открывал чужой экран вместо себя. -->
             <section class="block" w-if="storage.step === 'settings'">
-                <h2 class="caption">Настройки</h2>
-                <p class="note">
-                    Пока пусто: здесь появятся настройки приложения.
-                </p>
+                <h2 class="caption">{{ texts.settings.caption }}</h2>
+                <p class="note">{{ texts.settings.note }}</p>
             </section>
 
             <section class="chat-screen" w-if="storage.step === 'chat' && world.active">
@@ -260,24 +248,21 @@
                 <div class="hero-panel" w-if="world.active.hero">
                     <p class="hero-title">{{ world.active.hero.name }}</p>
                     <div class="hero-stats">
-                        <span class="hero-stat">Происхождение: {{ world.active.hero.estate }}</span>
-                        <span class="hero-stat">Как оказался: {{ world.active.hero.arrival }}</span>
-                        <span class="hero-stat">Здоровье: {{ world.active.hero.health }}</span>
-                        <span class="hero-stat">Настроение: {{ world.active.hero.mood }}</span>
+                        <span class="hero-stat">{{ texts.chat.estate }} {{ world.active.hero.estate }}</span>
+                        <span class="hero-stat">{{ texts.chat.arrival }} {{ world.active.hero.arrival }}</span>
+                        <span class="hero-stat">{{ texts.chat.health }} {{ world.active.hero.health }}</span>
+                        <span class="hero-stat">{{ texts.chat.mood }} {{ world.active.hero.mood }}</span>
                     </div>
                 </div>
 
                 <div class="hero-panel empty" w-if="!world.active.hero">
-                    <span class="hero-missing">Героя ещё нет</span>
-                    <button class="button" w-on="click:openHero">Создать героя</button>
+                    <span class="hero-missing">{{ texts.chat.hero_missing }}</span>
+                    <button class="button" w-on="click:openHero">{{ texts.chat.hero_create }}</button>
                 </div>
 
                 <!-- Чат: пока пустой. Переписка появится с контуром хода. -->
                 <div class="chat">
-                    <p class="note">
-                        Здесь будет переписка с миром. Первый ход — следующая
-                        работа переезда.
-                    </p>
+                    <p class="note">{{ texts.chat.note }}</p>
                 </div>
 
                 <!-- Создание героя модальным окном: затемнённый экран и форма
@@ -286,7 +271,7 @@
                     <div class="modal-backdrop" w-on="click:closeHero"></div>
                     <div class="modal-panel">
                         <h2 class="caption">
-                            Герой
+                            {{ texts.chat.hero_caption }}
                             <span class="engine">domains/world</span>
                         </h2>
                         <p class="note">{{ hero.note }}</p>
@@ -307,8 +292,8 @@
                             </div>
 
                             <div class="line">
-                                <button class="button" w-on="click:createHero">Начать</button>
-                                <button class="button" w-on="click:closeHero">Отмена</button>
+                                <button class="button" w-on="click:createHero">{{ texts.chat.hero_start }}</button>
+                                <button class="button" w-on="click:closeHero">{{ texts.chat.hero_cancel }}</button>
                             </div>
                         </div>
                     </div>

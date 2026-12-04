@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://tns.local/httpapi.schema.json",
   "title": "Настройки приложения",
-  "description": "Форма config/httpapi.json: адрес службы, интерфейс, хранилище, очередь, службы, расписание, модули и журнал.",
+  "description": "Форма config/httpapi.json: адрес службы, интерфейс, словари, хранилище, очередь, службы, расписание, модули и журнал.",
   "type": "object",
   "additionalProperties": false,
   "required": ["server", "interface", "store"],
@@ -46,6 +46,23 @@
           "type": "string",
           "minLength": 1,
           "description": "каталог статики интерфейса"
+        }
+      }
+    },
+    "lang": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "словари переводов интерфейса; отсутствие раздела выключает механизм",
+      "properties": {
+        "dir": {
+          "type": "string",
+          "default": "lang",
+          "description": "каталог с локалями: lang/ru-RU/common.json и так далее"
+        },
+        "base": {
+          "type": "string",
+          "default": "ru-RU",
+          "description": "базовая локаль, на которую опирается запасной путь"
         }
       }
     },
