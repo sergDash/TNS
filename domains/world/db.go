@@ -14,7 +14,7 @@ import (
 
 // schemaVersion — версия схемы мира. Миграции идут по порядку: номер в
 // PRAGMA user_version говорит, какие уже применены.
-const schemaVersion = 3
+const schemaVersion = 4
 
 // openWorld открывает базу мира, создавая каталог и файл при первом
 // рождении. Соединение одно: база мира пишется одним писателем.
@@ -65,6 +65,7 @@ var migrations = []func(*sql.DB) error{
 	migrateWorlds,
 	migrateHero,
 	migrateHeroState,
+	migrateTurns,
 }
 
 // migrateWorlds заводит таблицу миров: одна строка — один мир.
@@ -97,6 +98,33 @@ func migrateHero(db *sql.DB) error {
 // и нулевое здоровье читалось бы как мёртвый герой.
 func migrateHeroState(db *sql.DB) error {
 	_, err := db.Exec(`ALTER TABLE hero ADD COLUMN state TEXT NOT NULL DEFAULT '` + restStateJSON + `'`)
+	return err
+}
+
+// migrateTurns заводит сессию (главу) и обмены «реплика — ответ». Сессия
+// открывается первым ходом, поэтому отдельной записи при рождении мира нет.
+// Ключ повтора уникален внутри сессии: повторная отправка той же реплики
+// возвращает записанный ход, а не пишет вторую строку.
+func migrateTurns(db *sql.DB) error {
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS sessions (
+		id           INTEGER PRIMARY KEY,
+		opened_at    TEXT NOT NULL,
+		closed_at    TEXT,
+		close_reason TEXT
+	)`); err != nil {
+		return err
+	}
+
+	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS turns (
+		id          INTEGER PRIMARY KEY,
+		session_id  INTEGER NOT NULL,
+		turn_key    TEXT NOT NULL,
+		player_text TEXT NOT NULL,
+		reply_text  TEXT NOT NULL,
+		latency_ms  INTEGER NOT NULL,
+		created_at  TEXT NOT NULL,
+		UNIQUE (session_id, turn_key)
+	)`)
 	return err
 }
 

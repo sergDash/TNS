@@ -3,11 +3,14 @@ package world
 import (
 	"database/sql"
 	"encoding/json"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"tns/engine/core"
 )
 
 func testLists() Lists {
@@ -434,5 +437,204 @@ func TestHeroStateMigration(t *testing.T) {
 	}
 	if st != restState() {
 		t.Fatalf("состояние после миграции: %+v", st)
+	}
+}
+
+// TestTurnAppendAndRepeat — первый ход открывает сессию и пишет строку,
+// повтор с тем же ключом возвращает ту же строку и не добавляет вторую.
+func TestTurnAppendAndRepeat(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dark-realm", "world.db")
+	if err := createWorld(path, validAnketa(), time.Now().UTC()); err != nil {
+		t.Fatalf("мир: %v", err)
+	}
+
+	at := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	first, err := appendTurn(path, TurnRequest{TurnKey: "k-1", PlayerText: "Привет"}, "", 12, at)
+	if err != nil {
+		t.Fatalf("первый ход: %v", err)
+	}
+	if first.ID == 0 || first.SessionID == 0 {
+		t.Fatalf("ход записан без номера: %+v", first)
+	}
+	if first.Reused {
+		t.Fatal("первый ход помечен повторным")
+	}
+
+	second, err := appendTurn(path, TurnRequest{TurnKey: "k-1", PlayerText: "Привет"}, "", 12, at.Add(time.Minute))
+	if err != nil {
+		t.Fatalf("повтор: %v", err)
+	}
+	if !second.Reused {
+		t.Fatal("повтор не помечен повторным")
+	}
+	if second.ID != first.ID || second.SessionID != first.SessionID {
+		t.Fatalf("повтор записал новый ход: %+v против %+v", second, first)
+	}
+
+	third, err := appendTurn(path, TurnRequest{TurnKey: "k-2", PlayerText: "Ещё"}, "", 5, at.Add(2*time.Minute))
+	if err != nil {
+		t.Fatalf("второй ход: %v", err)
+	}
+	if third.Reused || third.ID == first.ID {
+		t.Fatalf("новый ключ дал старый ход: %+v", third)
+	}
+	if third.SessionID != first.SessionID {
+		t.Fatalf("ходы попали в разные сессии: %d и %d", first.SessionID, third.SessionID)
+	}
+
+	db, err := openWorld(path)
+	if err != nil {
+		t.Fatalf("чтение базы: %v", err)
+	}
+	defer db.Close()
+
+	var sessions, turns int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sessions`).Scan(&sessions); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM turns`).Scan(&turns); err != nil {
+		t.Fatal(err)
+	}
+	if sessions != 1 || turns != 2 {
+		t.Fatalf("сессий %d, ходов %d; ожидалось 1 и 2", sessions, turns)
+	}
+}
+
+// TestTurnValidation — пустой ключ и пустая реплика называются своими полями:
+// клиент подсвечивает ввод, а не показывает общую строку.
+func TestTurnValidation(t *testing.T) {
+	cases := []struct {
+		name  string
+		req   TurnRequest
+		field string
+	}{
+		{"пустой ключ", TurnRequest{PlayerText: "Привет"}, "turn_key"},
+		{"длинный ключ", TurnRequest{TurnKey: strings.Repeat("k", maxTurnKey+1), PlayerText: "Привет"}, "turn_key"},
+		{"пустая реплика", TurnRequest{TurnKey: "k"}, "player_text"},
+		{"длинная реплика", TurnRequest{TurnKey: "k", PlayerText: strings.Repeat("я", maxPlayerText+1)}, "player_text"},
+	}
+
+	for _, c := range cases {
+		ve := ValidateTurn(c.req)
+		if ve == nil {
+			t.Fatalf("%s: принято", c.name)
+		}
+		found := false
+		for _, f := range ve.Fields {
+			if f.Field == c.field {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("%s: в отказе нет поля %s: %v", c.name, c.field, ve.Fields)
+		}
+	}
+
+	if ve := ValidateTurn(TurnRequest{TurnKey: "k", PlayerText: "Привет"}); ve != nil {
+		t.Fatalf("верный ход не принят: %v", ve)
+	}
+}
+
+// TestTurnRoute — маршрут пишет ход, повтор возвращает тот же номер, а мир
+// без базы даёт 404.
+func TestTurnRoute(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "dark-realm", "world.db")
+	if err := createWorld(path, validAnketa(), time.Now().UTC()); err != nil {
+		t.Fatalf("мир: %v", err)
+	}
+
+	m := &module{cfg: Config{Dir: dir}}
+
+	send := func(slug, body string) (any, error) {
+		r := httptest.NewRequest("POST", "/api/world/"+slug+"/turn", strings.NewReader(body))
+		r.SetPathValue("slug", slug)
+		return m.turn(r)
+	}
+
+	first, err := send("dark-realm", `{"turn_key":"k-1","player_text":"Привет"}`)
+	if err != nil {
+		t.Fatalf("первый ход: %v", err)
+	}
+	firstTurn := first.(map[string]any)["turn"].(Turn)
+
+	second, err := send("dark-realm", `{"turn_key":"k-1","player_text":"Привет"}`)
+	if err != nil {
+		t.Fatalf("повтор: %v", err)
+	}
+	secondTurn := second.(map[string]any)["turn"].(Turn)
+	if !secondTurn.Reused || secondTurn.ID != firstTurn.ID {
+		t.Fatalf("повтор через маршрут не совпал: %+v против %+v", secondTurn, firstTurn)
+	}
+
+	if _, err := send("gone", `{"turn_key":"k","player_text":"Привет"}`); err == nil {
+		t.Fatal("мир без базы принял ход")
+	} else if ce, ok := err.(*core.Error); !ok || ce.Status != 404 {
+		t.Fatalf("мир без базы: %v", err)
+	}
+}
+
+// TestTurnsMigration — база версии 3 получает сессию и ходы, а мир в ней
+// остаётся на месте: миграция добавляет таблицы, а не пересоздаёт базу.
+func TestTurnsMigration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old", "world.db")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE worlds (
+		slug TEXT PRIMARY KEY, title TEXT NOT NULL, synopsis TEXT NOT NULL,
+		lang TEXT NOT NULL, travel_mode TEXT NOT NULL, social_order TEXT NOT NULL,
+		censorship TEXT NOT NULL, genres TEXT NOT NULL, created_at TEXT NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE hero (
+		answers TEXT NOT NULL, created_at TEXT NOT NULL,
+		state TEXT NOT NULL DEFAULT '` + restStateJSON + `')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO worlds
+		(slug, title, synopsis, lang, travel_mode, social_order, censorship, genres, created_at)
+		VALUES ('dark-realm', 'Тёмное королевство', 'Король умер.', 'ru', 'вымышленная',
+		        'феодализм', '16+', '["фэнтези"]', '2026-12-01T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("PRAGMA user_version = 3"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	migrated, err := openWorld(path)
+	if err != nil {
+		t.Fatalf("миграция: %v", err)
+	}
+	defer migrated.Close()
+
+	var version int
+	if err := migrated.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if version != schemaVersion {
+		t.Fatalf("версия после миграции: %d", version)
+	}
+
+	for _, table := range []string{"sessions", "turns"} {
+		var name string
+		err := migrated.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&name)
+		if err != nil {
+			t.Fatalf("таблицы %s нет после миграции: %v", table, err)
+		}
+	}
+
+	card, ok, err := readWorld(path)
+	if err != nil {
+		t.Fatalf("мир после миграции: %v", err)
+	}
+	if !ok || card.Title != "Тёмное королевство" {
+		t.Fatalf("мир потерялся при миграции: %+v", card)
 	}
 }

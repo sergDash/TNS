@@ -141,6 +141,7 @@ func (m *module) Register(r core.Registry) error {
 	r.HTTP("POST", "/api/world", m.create)
 	r.HTTP("POST", "/api/world/{slug}/active", m.activate)
 	r.HTTP("POST", "/api/world/{slug}/hero", m.createHero)
+	r.HTTP("POST", "/api/world/{slug}/turn", m.turn)
 	return nil
 }
 
@@ -319,3 +320,43 @@ func (m *module) createHero(r *http.Request) (any, error) {
 // errWorldExists нужен, чтобы отказ «адрес занят» отличался от прочих ошибок
 // записи при разборе в проверках.
 var errWorldExists = errors.New("мир с таким адресом уже есть")
+
+// turn принимает реплику игрока и записывает обмен в базу мира. Модель пока
+// не вызывается: ответ пустой, а запись нужна, чтобы работали сессия и защита
+// от повтора — повтор с тем же ключом возвращает уже записанный ход.
+func (m *module) turn(r *http.Request) (any, error) {
+	slug := r.PathValue("slug")
+	if !slugRe.MatchString(slug) {
+		return nil, &core.Error{Status: http.StatusBadRequest, Message: "неверный адрес мира"}
+	}
+
+	dbPath := filepath.Join(m.cfg.Dir, slug, "world.db")
+	if _, err := os.Stat(dbPath); err != nil {
+		return nil, &core.Error{Status: http.StatusNotFound, Message: "мир не найден"}
+	}
+
+	var req TurnRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		return nil, &core.Error{Status: http.StatusBadRequest, Message: "не разобрать ход", Err: err}
+	}
+	req.TurnKey = strings.TrimSpace(req.TurnKey)
+	req.PlayerText = strings.TrimSpace(req.PlayerText)
+
+	if ve := ValidateTurn(req); ve != nil {
+		return nil, &core.Error{
+			Status:  http.StatusBadRequest,
+			Message: "ход не принят: проверьте поля",
+			Data:    map[string]any{"code": "bad_request", "fields": ve.Fields},
+			Err:     ve,
+		}
+	}
+
+	// Пока ход только принимается: время обработки честно маленькое, а
+	// ответ появится вместе с вызовом модели.
+	started := time.Now()
+	turn, err := appendTurn(dbPath, req, "", time.Since(started).Milliseconds(), started.UTC())
+	if err != nil {
+		return nil, fmt.Errorf("ход: %w", err)
+	}
+	return map[string]any{"turn": turn}, nil
+}
