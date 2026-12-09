@@ -4,7 +4,6 @@
 package health
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 
@@ -16,12 +15,12 @@ import (
 // module — модуль состояния; данных и служб не держит.
 type module struct{}
 
-// New отдаёт модуль для списка в точке сборки. settings — раздел
-// modules.settings.health: своих настроек у модуля нет, поэтому любой ключ
-// в нём — ошибка, а не тишина.
-func New(settings json.RawMessage) (core.Module, error) {
+// New отдаёт модуль для списка в точке сборки. Настройки модуль спрашивает
+// сам — config.SectionFor("health"): своих настроек у него нет, поэтому
+// любой ключ в config/health.json — ошибка, а не тишина.
+func New() (core.Module, error) {
 	var none struct{}
-	if err := config.DecodeSection(settings, &none); err != nil {
+	if err := config.SectionFor("health").Decode(&none); err != nil {
 		return nil, fmt.Errorf("health: настройки: %w", err)
 	}
 	return module{}, nil

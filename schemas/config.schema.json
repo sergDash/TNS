@@ -1,0 +1,211 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tns.local/config.schema.json",
+  "version": 13,
+  "title": "Настройки приложения: файлы каталога config/",
+  "description": "Каждый раздел лежит в своём файле, имя файла без расширения совпадает с именем раздела. Файл server.json проверяется схемой #/$defs/server, store.json — #/$defs/store и так далее. Обязательны server.json, interface.json и store.json; отсутствие остальных файлов движка выключает раздел. Любой другой *.json — раздел модуля: его форму знает сам модуль, поэтому схемы у него здесь нет. Ключи внутри файла — свойства соответствующей схемы, без обёртки именем раздела.",
+  "$defs": {
+    "server": {
+      "title": "server.json",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "addr"
+      ],
+      "properties": {
+        "addr": {
+          "type": "string",
+          "minLength": 1,
+          "description": "адрес HTTP-службы, например 127.0.0.1:4480"
+        },
+        "open": {
+          "type": "boolean",
+          "default": false,
+          "description": "открыть страницу в браузере после запуска; в образце включено"
+        },
+        "readHeaderTimeout": {
+          "type": "string",
+          "minLength": 1,
+          "description": "предел чтения заголовков запроса, например 5s; пусто — по умолчанию"
+        },
+        "idleTimeout": {
+          "type": "string",
+          "minLength": 1,
+          "description": "предел простоя соединения, например 60s; пусто — по умолчанию"
+        },
+        "maxBody": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "предел тела запроса в байтах; ноль — без предела"
+        }
+      }
+    },
+    "interface": {
+      "title": "interface.json",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dir"
+      ],
+      "properties": {
+        "dir": {
+          "type": "string",
+          "minLength": 1,
+          "description": "каталог статики относительно каталога запуска"
+        }
+      }
+    },
+    "lang": {
+      "title": "lang.json",
+      "type": "object",
+      "additionalProperties": false,
+      "description": "словари переводов: пустой файл означает умолчания, отсутствие файла отключает переводы",
+      "properties": {
+        "dir": {
+          "type": "string",
+          "minLength": 1,
+          "description": "каталог словарей относительно каталога запуска, по умолчанию lang"
+        },
+        "base": {
+          "type": "string",
+          "pattern": "^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$",
+          "description": "базовая локаль для запасного пути, по умолчанию ru-RU"
+        }
+      }
+    },
+    "store": {
+      "title": "store.json",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "файл хранилища относительно каталога запуска"
+        }
+      }
+    },
+    "jobs": {
+      "title": "jobs.json",
+      "type": "object",
+      "additionalProperties": false,
+      "description": "правило хранения очереди работ",
+      "properties": {
+        "keep": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "сколько завершённых строк очереди держать; ноль оставляет все"
+        }
+      }
+    },
+    "services": {
+      "title": "services.json",
+      "type": "object",
+      "additionalProperties": false,
+      "description": "правила для внутренних служб",
+      "properties": {
+        "restart": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "перезапуск отказавшей службы",
+          "properties": {
+            "after": {
+              "type": "string",
+              "minLength": 1,
+              "description": "сколько ждать перед повтором, например 1s"
+            },
+            "max": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "description": "сколько раз пробовать; ноль означает, что перезапуска нет"
+            }
+          }
+        }
+      }
+    },
+    "schedule": {
+      "title": "schedule.json",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rules": {
+          "type": "array",
+          "description": "пороги простоя: после какого простоя разрешён класс работы",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "after",
+              "class"
+            ],
+            "properties": {
+              "after": {
+                "type": "string",
+                "minLength": 1,
+                "description": "длительность в синтаксисе Go, например 10s или 5m"
+              },
+              "class": {
+                "type": "string",
+                "enum": [
+                  "interactive",
+                  "background"
+                ],
+                "description": "класс работы, который разрешён после порога"
+              }
+            }
+          }
+        }
+      }
+    },
+    "modules": {
+      "title": "modules.json",
+      "type": "object",
+      "additionalProperties": false,
+      "description": "какие модули выключены; настройки самих модулей лежат в файлах config/<имя модуля>.json",
+      "properties": {
+        "disabled": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "имена выключенных модулей; неизвестное имя — ошибка"
+        }
+      }
+    },
+    "journal": {
+      "title": "journal.json",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "maxSize",
+        "keep"
+      ],
+      "description": "журнал работы; без файла журнал отключён",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "файл журнала относительно каталога запуска"
+        },
+        "maxSize": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "предел файла в байтах до ротации"
+        },
+        "keep": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "число старых копий журнала"
+        }
+      }
+    }
+  }
+}

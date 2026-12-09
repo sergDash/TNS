@@ -49,9 +49,8 @@ func (f *fakeRegistry) Command(string, core.CommandHandler) error { return nil }
 // вид», а у вида класс не задан, значит фон.
 func TestRegisterUpdatesStream(t *testing.T) {
 	m := module{
-		cfg:     Config{Dir: filepath.Join(t.TempDir(), "models")},
-		catalog: shippedCatalog(t),
-		prog:    newProgressStore(),
+		cfg:  Config{Catalog: shippedCatalog(t), Dir: filepath.Join(t.TempDir(), "models")},
+		prog: newProgressStore(),
 	}
 	reg := newFakeRegistry()
 	if err := m.Register(reg); err != nil {
@@ -82,9 +81,8 @@ func TestRegisterUpdatesStream(t *testing.T) {
 func TestTasksAreBackground(t *testing.T) {
 	cat := shippedCatalog(t)
 	m := module{
-		cfg:     Config{Dir: filepath.Join(t.TempDir(), "models"), Bin: filepath.Join(t.TempDir(), "bin")},
-		catalog: cat,
-		prog:    newProgressStore(),
+		cfg:  Config{Catalog: cat, Dir: filepath.Join(t.TempDir(), "models"), Bin: filepath.Join(t.TempDir(), "bin")},
+		prog: newProgressStore(),
 	}
 
 	selection := map[string]string{}

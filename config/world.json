@@ -1,0 +1,12 @@
+{
+  "active": "dark-realm",
+  "dir": "worlds",
+  "enums": "schemas/enums.db",
+  "heroDefaults": {
+    "arrival": "очнулся в чужом теле",
+    "estate": "крестьянин"
+  },
+  "langs": [
+    "ru"
+  ]
+}

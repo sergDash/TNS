@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -27,16 +26,16 @@ func (m namedModule) Name() string               { return m.name }
 func (namedModule) Register(core.Registry) error { return nil }
 
 // TestSelectModules — выключенные модули убираются, порядок остальных
-// сохраняется, а неизвестное имя даёт ошибку с перечнем известных.
+// сохраняется, а неизвестное имя в disabled даёт ошибку с перечнем известных.
 func TestSelectModules(t *testing.T) {
 	all := []core.Module{namedModule{"health"}, namedModule{"tasks"}, namedModule{"demo"}}
 
-	got, err := selectModules(all, nil, nil)
+	got, err := selectModules(all, nil)
 	if err != nil || len(got) != 3 {
 		t.Fatalf("без отключений: %d модулей, ошибка %v", len(got), err)
 	}
 
-	got, err = selectModules(all, []string{"demo"}, nil)
+	got, err = selectModules(all, []string{"demo"})
 	if err != nil {
 		t.Fatalf("отключение demo: %v", err)
 	}
@@ -44,7 +43,7 @@ func TestSelectModules(t *testing.T) {
 		t.Fatalf("после отключения: %v", moduleNames(got))
 	}
 
-	_, err = selectModules(all, []string{"dmeo"}, nil)
+	_, err = selectModules(all, []string{"dmeo"})
 	if err == nil {
 		t.Fatal("опечатка в имени модуля принята")
 	}
@@ -196,36 +195,47 @@ func TestAllowedNow(t *testing.T) {
 	}
 }
 
-// TestModuleSettings — настройки принимаются только для объявленных и
-// включённых модулей: опечатка и мёртвая настройка — ошибка.
+// TestModuleSettings — отбор модулей смотрит только на список выключенных:
+// разделы настроек к нему не относятся, их берут модули по своим именам.
+// Файл без модуля (документ, который модуль читает сам через config.Open)
+// никого не касается, а опечатка в disabled по-прежнему ошибка.
 func TestModuleSettings(t *testing.T) {
 	all := []core.Module{namedModule{"health"}, namedModule{"book"}, namedModule{"world"}}
-	ok := map[string]json.RawMessage{"book": json.RawMessage(`{"minIdle":"1s"}`)}
 
-	got, err := selectModules(all, nil, ok)
+	got, err := selectModules(all, nil)
 	if err != nil || len(got) != 3 {
-		t.Fatalf("с настройками: %d модулей, ошибка %v", len(got), err)
+		t.Fatalf("без отключений: %d модулей, ошибка %v", len(got), err)
 	}
 
-	if _, err := selectModules(all, nil, map[string]json.RawMessage{"boko": json.RawMessage(`{}`)}); err == nil {
-		t.Fatal("настройки неизвестного модуля приняты")
-	}
-	if _, err := selectModules(all, []string{"book"}, ok); err == nil {
-		t.Fatal("настройки выключенного модуля приняты")
+	got, err = selectModules(all, []string{"book"})
+	if err != nil || len(got) != 2 {
+		t.Fatalf("выключенный модуль: %d модулей, ошибка %v", len(got), err)
 	}
 }
 
-// TestBuildModulesSettings — модули собираются со своими настройками, а
-// неизвестный ключ в разделе модуля останавливает сборку с понятным текстом,
-// а не проходит молча. Каталог моделей задан путём от каталога проверки:
-// без него модуль читает config/models.json от каталога запуска.
-func TestBuildModulesSettings(t *testing.T) {
-	settings := map[string]json.RawMessage{
-		"models": json.RawMessage(`{"catalog":"../../config/models.json"}`),
-		"world":  json.RawMessage(`{"enums":"../../schemas/enums.db","langs":["ru"],"heroDefaults":{"estate":"крестьянин","arrival":"очнулся в чужом теле"}}`),
+// section собирает раздел настроек прямо в проверке: модулю не важен путь,
+// у раздела без файла запись запрещена.
+func section(t *testing.T, body string) config.Section {
+	t.Helper()
+	part, err := config.NewSection("", []byte(body))
+	if err != nil {
+		t.Fatalf("раздел: %v", err)
 	}
+	return part
+}
 
-	modules, err := buildModules(deps{settings: settings})
+// TestBuildModulesSettings — модуль берёт настройки сам, через config, а
+// неизвестный ключ в разделе модуля останавливает сборку с понятным текстом,
+// а не проходит молча. Пути заданы от каталога проверки: без них модули
+// читают config/ и schemas/ от каталога запуска.
+func TestBuildModulesSettings(t *testing.T) {
+	config.Use(map[string]config.Section{
+		"models": section(t, `{"dir":"../../models","bin":"../../bin","server":{"file":"llama-server"},"roles":[{"role":"weaver","title":"Модель прозы","variants":[{"id":"a","title":"А","file":"a.gguf","bytes":10,"ramGb":5,"source":"https://example"}]}]}`),
+		"world":  section(t, `{"enums":"../../schemas/enums.db","dir":"../../worlds","langs":["ru"],"heroDefaults":{"estate":"крестьянин","arrival":"очнулся в чужом теле"}}`),
+	})
+	t.Cleanup(func() { config.Use(nil) })
+
+	modules, err := buildModules(deps{})
 	if err != nil {
 		t.Fatalf("buildModules: %v", err)
 	}
@@ -237,9 +247,8 @@ func TestBuildModulesSettings(t *testing.T) {
 		t.Fatalf("модули: %v", names)
 	}
 
-	_, err = buildModules(deps{settings: map[string]json.RawMessage{
-		"health": json.RawMessage(`{"period":"2s"}`),
-	}})
+	config.Use(map[string]config.Section{"health": section(t, `{"period":"2s"}`)})
+	_, err = buildModules(deps{})
 	if err == nil || !strings.Contains(err.Error(), "health") {
 		t.Fatalf("ошибка настроек: %v", err)
 	}

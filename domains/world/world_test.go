@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"tns/engine/config"
 	"tns/engine/core"
 )
 
@@ -235,25 +236,22 @@ func TestCreateHero(t *testing.T) {
 func shippedWorldSettings(t *testing.T) Config {
 	t.Helper()
 
-	data, err := os.ReadFile(filepath.Join("..", "..", "config", "httpapi.json"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "config", "world.json"))
+	if err != nil {
+		t.Fatalf("настройки: %v", err)
+	}
+	section, err := config.NewSection("world.json", data)
 	if err != nil {
 		t.Fatalf("настройки: %v", err)
 	}
 
-	var file struct {
-		Modules struct {
-			Settings map[string]json.RawMessage `json:"settings"`
-		} `json:"modules"`
-	}
-	if err := json.Unmarshal(data, &file); err != nil {
-		t.Fatalf("настройки: %v", err)
-	}
-
-	var cfg Config
-	if err := json.Unmarshal(file.Modules.Settings["world"], &cfg); err != nil {
+	cfg := Config{}
+	if err := section.Decode(&cfg); err != nil {
 		t.Fatalf("настройки мира: %v", err)
 	}
+	cfg = cfg.withDefaults()
 	cfg.Enums = filepath.Join("..", "..", cfg.Enums)
+	cfg.Dir = filepath.Join("..", "..", cfg.Dir)
 	return cfg
 }
 

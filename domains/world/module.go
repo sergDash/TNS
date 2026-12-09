@@ -17,7 +17,7 @@ import (
 )
 
 // Config — настройки модуля: где лежит база перечней, какие языки включены,
-// чем заполнены поля героя, каталог миров и файл выбора открытого мира.
+// чем заполнены поля героя, каталог миров и выбор открытого мира.
 type Config struct {
 	// Enums — база перечней допустимых значений и полей героя.
 	Enums string `json:"enums"`
@@ -27,14 +27,15 @@ type Config struct {
 	HeroDefaults map[string]string `json:"heroDefaults"`
 	// Dir — каталог миров: <dir>/<адрес мира>/world.db.
 	Dir string `json:"dir"`
-	// Active — файл выбора: какой мир открыт в интерфейсе.
+	// Active — адрес открытого мира. Это выбор экземпляра, а не данные
+	// мира, поэтому он лежит в настройках модуля. Пустая строка значит
+	// «мир не выбран».
 	Active string `json:"active"`
 }
 
 const (
-	defaultEnums  = "schemas/enums.db"
-	defaultDir    = "worlds"
-	defaultActive = "config/active_world.json"
+	defaultEnums = "schemas/enums.db"
+	defaultDir   = "worlds"
 )
 
 func (c Config) withDefaults() Config {
@@ -44,29 +45,31 @@ func (c Config) withDefaults() Config {
 	if c.Dir == "" {
 		c.Dir = defaultDir
 	}
-	if c.Active == "" {
-		c.Active = defaultActive
-	}
 	return c
 }
 
 // module — модуль мира: отдаёт перечни анкеты, рождает мир и помнит, какой
-// мир открыт. Открытый мир хранится и в памяти, и в файле выбора: память
-// отвечает за текущий запрос, файл — за возврат после перезапуска.
+// мир открыт. Открытый мир хранится и в памяти, и в настройках модуля:
+// память отвечает за текущий запрос, файл настроек — за возврат после
+// перезапуска.
 type module struct {
-	cfg   Config
-	lists Lists
+	cfg      Config
+	settings config.Section
+	lists    Lists
 
 	mu     sync.RWMutex
 	active string
 }
 
-// New отдаёт модуль для точки сборки. settings — раздел
-// modules.settings.world: схема, файл выбранного, каталог миров и файл
-// выбора открытого мира.
-func New(settings json.RawMessage) (core.Module, error) {
+// New отдаёт модуль для точки сборки. Настройки модуль спрашивает сам:
+// config.SectionFor("world") — раздел config/world.json с базой перечней,
+// включёнными языками, умолчаниями героя, каталогом миров и выбором
+// открытого мира. Тот же раздел служит ручкой для записи выбора.
+func New() (core.Module, error) {
+	settings := config.SectionFor("world")
+
 	cfg := Config{}
-	if err := config.DecodeSection(settings, &cfg); err != nil {
+	if err := settings.Decode(&cfg); err != nil {
 		return nil, fmt.Errorf("world: настройки: %w", err)
 	}
 	cfg = cfg.withDefaults()
@@ -76,7 +79,7 @@ func New(settings json.RawMessage) (core.Module, error) {
 		return nil, fmt.Errorf("world: %w", err)
 	}
 
-	m := &module{cfg: cfg, lists: lists}
+	m := &module{cfg: cfg, settings: settings, lists: lists}
 	if err := m.restoreActive(); err != nil {
 		return nil, fmt.Errorf("world: выбор мира: %w", err)
 	}
@@ -93,7 +96,8 @@ func (m *module) restoreActive() error {
 		return err
 	}
 
-	active := readActive(m.cfg.Active)
+	saved := strings.TrimSpace(m.cfg.Active)
+	active := saved
 	exists := false
 	for _, slug := range slugs {
 		if slug == active {
@@ -107,24 +111,38 @@ func (m *module) restoreActive() error {
 		if len(slugs) == 1 {
 			active = slugs[0]
 		}
-		if err := saveActive(m.cfg.Active, active); err != nil {
-			return err
+		// Пишем только когда выбор действительно изменился: иначе каждый
+		// запуск перезаписывал бы файл настроек без причины. Неудача записи
+		// запуск не останавливает: это уборка указателя на удалённый мир,
+		// а не выбор игрока. Выбор живёт в памяти до перезапуска, а явное
+		// действие «открыть мир» сообщит об ошибке записи сам.
+		if active != saved {
+			_ = m.saveActive(active)
 		}
 	}
 
 	m.active = active
+	m.cfg.Active = active
 	return nil
 }
 
-// setActive запоминает открытый мир: в памяти сразу, в файле — как только
-// он записан. Ошибка записи не отменяет выбор в памяти: мир уже рождён и
-// открыт в этой сессии, а файл нужен только для следующего запуска.
+// setActive запоминает открытый мир: в памяти сразу, в настройках — как
+// только они записаны. Ошибка записи не отменяет выбор в памяти: мир уже
+// рождён и открыт в этой сессии, а файл нужен только для следующего запуска.
 func (m *module) setActive(slug string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	m.active = slug
-	return saveActive(m.cfg.Active, slug)
+	return m.saveActive(slug)
+}
+
+// saveActive переносит выбор в настройки модуля. Меняется один ключ:
+// остальные ключи раздела остаются на месте, а файл пишется атомарно.
+// Пустая строка — «мир не выбран».
+func (m *module) saveActive(slug string) error {
+	m.cfg.Active = slug
+	return m.settings.Set("active", slug)
 }
 
 // activeSlug отдаёт адрес открытого мира.

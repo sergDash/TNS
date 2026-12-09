@@ -1,0 +1,6 @@
+{
+  "restart": {
+    "after": "1s",
+    "max": 3
+  }
+}

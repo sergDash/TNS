@@ -5,7 +5,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
@@ -47,11 +46,11 @@ func main() {
 
 // run разбирает настройки и выбирает режим: подкоманда или службы.
 func run() int {
-	cfgPath := flag.String("config", filepath.Join("config", "httpapi.json"), "файл настроек")
+	cfgDir := flag.String("config", "config", "каталог настроек")
 	webDir := flag.String("web", "", "переопределить каталог интерфейса из настроек")
 	flag.Parse()
 
-	cfg, err := config.LoadHTTPAPI(*cfgPath)
+	cfg, err := config.Load(*cfgDir)
 	if err != nil {
 		log.Printf("%v", err)
 		return 1
@@ -69,7 +68,7 @@ func run() int {
 // тех же настроек, что и у сервера: журнал открывается на время команды,
 // очередь лежит поверх настоящего хранилища и открывает его при первом
 // обращении. HTTP и службы не поднимаются: команда выполняет одну работу.
-func runCommand(cfg config.HTTPAPI, args []string) int {
+func runCommand(cfg config.Settings, args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -113,19 +112,18 @@ func runCommand(cfg config.HTTPAPI, args []string) int {
 	// Служебных зависимостей в команде нет: службы не поднимаются, поэтому
 	// список состояний пуст, а службы событий нет вовсе.
 	modules, err := buildModules(deps{
-		disp:     disp,
-		journal:  jw,
-		lang:     catalog,
-		states:   func() []service.State { return nil },
-		events:   nil,
-		slot:     gate.New(1),
-		settings: cfg.Modules.Settings,
+		disp:    disp,
+		journal: jw,
+		lang:    catalog,
+		states:  func() []service.State { return nil },
+		events:  nil,
+		slot:    gate.New(1),
 	})
 	if err != nil {
 		log.Printf("модули: %v", err)
 		return 1
 	}
-	modules, err = selectModules(modules, cfg.Modules.Disabled, cfg.Modules.Settings)
+	modules, err = selectModules(modules, cfg.Modules.Disabled)
 	if err != nil {
 		log.Printf("настройки: %v", err)
 		return 1
@@ -160,7 +158,7 @@ func runCommand(cfg config.HTTPAPI, args []string) int {
 }
 
 // runServer поднимает службы и работает до сигнала остановки.
-func runServer(cfg config.HTTPAPI, webDir string) int {
+func runServer(cfg config.Settings, webDir string) int {
 	dir := cfg.Interface.Dir
 	if webDir != "" {
 		dir = webDir
@@ -293,19 +291,18 @@ func runServer(cfg config.HTTPAPI, webDir string) int {
 	}
 
 	modules, err := buildModules(deps{
-		disp:     disp,
-		journal:  jw,
-		lang:     catalog,
-		states:   states,
-		events:   evSched,
-		slot:     slot,
-		settings: cfg.Modules.Settings,
+		disp:    disp,
+		journal: jw,
+		lang:    catalog,
+		states:  states,
+		events:  evSched,
+		slot:    slot,
 	})
 	if err != nil {
 		log.Printf("модули: %v", err)
 		return 1
 	}
-	modules, err = selectModules(modules, cfg.Modules.Disabled, cfg.Modules.Settings)
+	modules, err = selectModules(modules, cfg.Modules.Disabled)
 	if err != nil {
 		log.Printf("настройки: %v", err)
 		return 1
@@ -399,22 +396,19 @@ func browserCommand() string {
 	return "xdg-open"
 }
 
-func selectModules(all []core.Module, disabled []string, settings map[string]json.RawMessage) ([]core.Module, error) {
+// selectModules убирает выключенные модули и проверяет, что в disabled
+// названы объявленные модули. Разделы настроек сюда не относятся: загрузчик
+// прочитал все файлы каталога, движок забрал свои, а взял ли модуль свой
+// раздел — его дело. Файл без модуля (например документ, который модуль
+// читает сам через config.Open) никого не касается.
+func selectModules(all []core.Module, disabled []string) ([]core.Module, error) {
 	known := make(map[string]bool, len(all))
 	for _, m := range all {
 		known[m.Name()] = true
 	}
-	for name := range settings {
-		if !known[name] {
-			return nil, fmt.Errorf("настройки модуля %q: модуль не объявлен; известны: %s", name, strings.Join(moduleNames(all), ", "))
-		}
-	}
 	for _, name := range disabled {
 		if !known[name] {
 			return nil, fmt.Errorf("модуль %q не объявлен; известны: %s", name, strings.Join(moduleNames(all), ", "))
-		}
-		if _, ok := settings[name]; ok {
-			return nil, fmt.Errorf("модуль %q выключен, а его настройки заданы", name)
 		}
 		delete(known, name)
 	}
@@ -443,28 +437,27 @@ func moduleNames(modules []core.Module) []string {
 // настоящие; в режиме подкоманды очередь открывает хранилище при первом
 // обращении, а службы событий нет: службы не поднимаются.
 type deps struct {
-	disp     *jobs.Dispatcher
-	journal  journal.Writer
-	lang     *lang.Catalog
-	states   func() []service.State
-	events   *events.Scheduler
-	slot     *gate.Gate
-	settings map[string]json.RawMessage
+	disp    *jobs.Dispatcher
+	journal journal.Writer
+	lang    *lang.Catalog
+	states  func() []service.State
+	events  *events.Scheduler
+	slot    *gate.Gate
 }
 
-// buildModules собирает модули с зависимостями и их настройками. Это
-// единственное место, где приложение знает список модулей и то, какой
-// раздел настроек кому принадлежит.
+// buildModules собирает модули с зависимостями. Это единственное место,
+// где приложение знает список модулей. Настройки модуль спрашивает сам:
+// config.SectionFor("<имя>") читает config/<имя>.json.
 func buildModules(d deps) ([]core.Module, error) {
-	healthModule, err := health.New(d.settings["health"])
+	healthModule, err := health.New()
 	if err != nil {
 		return nil, err
 	}
-	modelsModule, err := models.New(d.disp, d.settings["models"])
+	modelsModule, err := models.New(d.disp)
 	if err != nil {
 		return nil, err
 	}
-	worldModule, err := world.New(d.settings["world"])
+	worldModule, err := world.New()
 	if err != nil {
 		return nil, err
 	}
@@ -476,7 +469,7 @@ func buildModules(d deps) ([]core.Module, error) {
 // Каталог читают обе стороны: маршруты отдают тексты странице, модули берут
 // из него фразы для ответов и записей. Отсутствие раздела означает, что
 // переводов нет вовсе.
-func openCatalog(cfg config.HTTPAPI) (*lang.Catalog, error) {
+func openCatalog(cfg config.Settings) (*lang.Catalog, error) {
 	if cfg.Lang == nil {
 		return nil, nil
 	}

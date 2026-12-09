@@ -1,0 +1,5 @@
+{
+  "path": "data/journal.log",
+  "maxSize": 4194304,
+  "keep": 5
+}

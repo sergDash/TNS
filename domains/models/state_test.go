@@ -4,18 +4,33 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"tns/engine/config"
 )
 
-// shippedCatalog читает каталог поставки: проверка держится за настоящий файл
-// в config/, иначе экран мог бы показывать не то, что лежит в репозитории.
+// shippedCatalog читает каталог поставки: проверка держится за настоящий
+// раздел настроек модуля в config/, иначе экран мог бы показывать не то,
+// что лежит в репозитории.
 func shippedCatalog(t *testing.T) Catalog {
 	t.Helper()
 
-	cat, err := LoadCatalog(filepath.Join("..", "..", "config", "models.json"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "config", "models.json"))
 	if err != nil {
 		t.Fatalf("каталог поставки: %v", err)
 	}
-	return cat
+	section, err := config.NewSection("models.json", data)
+	if err != nil {
+		t.Fatalf("каталог поставки: %v", err)
+	}
+
+	var cfg Config
+	if err := section.Decode(&cfg); err != nil {
+		t.Fatalf("каталог поставки: %v", err)
+	}
+	if err := cfg.validate(); err != nil {
+		t.Fatalf("каталог поставки: %v", err)
+	}
+	return cfg.Catalog
 }
 
 // TestShippedCatalog — каталог полон настолько, чтобы экран мог посчитать
@@ -74,7 +89,22 @@ func TestCatalogRejectsBroken(t *testing.T) {
 		if err := os.WriteFile(path, []byte(c.body), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := LoadCatalog(path); err == nil {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		section, err := config.NewSection("catalog.json", data)
+		if err != nil {
+			continue
+		}
+
+		// Отказ приходит из одного из двух мест: строгий разбор ловит
+		// неизвестный ключ, проверка каталога — неполную запись.
+		var cfg Config
+		if err := section.Decode(&cfg); err != nil {
+			continue
+		}
+		if err := cfg.validate(); err == nil {
 			t.Fatalf("%s: каталог принят", c.name)
 		}
 	}
@@ -85,9 +115,10 @@ func TestCatalogRejectsBroken(t *testing.T) {
 func TestSnapshotMissing(t *testing.T) {
 	dir := t.TempDir()
 	got := snapshotOf(Config{
-		Dir: filepath.Join(dir, "models"),
-		Bin: filepath.Join(dir, "bin"),
-	}, shippedCatalog(t))
+		Catalog: shippedCatalog(t),
+		Dir:     filepath.Join(dir, "models"),
+		Bin:     filepath.Join(dir, "bin"),
+	})
 
 	if got.Ready {
 		t.Fatal("пустой каталог признан готовым")
@@ -112,7 +143,7 @@ func TestSnapshotMissing(t *testing.T) {
 func TestSnapshotInstalled(t *testing.T) {
 	cat := shippedCatalog(t)
 	dir := t.TempDir()
-	cfg := Config{Dir: filepath.Join(dir, "models"), Bin: filepath.Join(dir, "bin")}
+	cfg := Config{Catalog: cat, Dir: filepath.Join(dir, "models"), Bin: filepath.Join(dir, "bin")}
 
 	// Неисполняемый файл сервером не считается: так выглядит недокачанный
 	// или распакованный без прав бинарник.
@@ -122,7 +153,7 @@ func TestSnapshotInstalled(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cfg.Bin, cat.Server.File), []byte("не бинарник"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := snapshotOf(cfg, cat); got.Server.Found {
+	if got := snapshotOf(cfg); got.Server.Found {
 		t.Fatal("неисполняемый файл признан сервером")
 	}
 
@@ -147,7 +178,7 @@ func TestSnapshotInstalled(t *testing.T) {
 		}
 	}
 
-	got := snapshotOf(cfg, cat)
+	got := snapshotOf(cfg)
 	if !got.Server.Found {
 		t.Fatal("исполняемый сервер не найден")
 	}

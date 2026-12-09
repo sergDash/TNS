@@ -1,16 +1,12 @@
 // Package models — модуль моделей: каталог ролей, состояние установки и
-// экран подготовки к скачиванию. Каталог лежит данными в config/models.json:
-// состав моделей меняется без пересборки, а код отвечает только за форму
-// данных и за то, что видно на диске.
+// экран подготовки к скачиванию. Каталог лежит разделом настроек модуля,
+// в config/models.json: состав моделей меняется без пересборки, а код
+// отвечает только за форму данных и за то, что видно на диске.
 //
 // Модуль же ставит загрузки работами очереди и отдаёт их прогресс потоком.
 package models
 
-import (
-	"encoding/json"
-	"fmt"
-	"os"
-)
+import "fmt"
 
 // Role — место модели в работе мира. Ролей три, и каждая отвечает на свой
 // вопрос хода: чем писать прозу, чем считать смысл реплики, чем разбирать
@@ -66,28 +62,6 @@ type Server struct {
 type Catalog struct {
 	Server Server `json:"server"`
 	Roles  []Slot `json:"roles"`
-}
-
-// LoadCatalog читает каталог из файла. Неизвестные ключи запрещены, как и в
-// настройках: опечатка в поле не должна тихо давать вариант без размера.
-func LoadCatalog(path string) (Catalog, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return Catalog{}, fmt.Errorf("каталог моделей: %w", err)
-	}
-	defer f.Close()
-
-	dec := json.NewDecoder(f)
-	dec.DisallowUnknownFields()
-
-	var cat Catalog
-	if err := dec.Decode(&cat); err != nil {
-		return Catalog{}, fmt.Errorf("каталог моделей %s: %w", path, err)
-	}
-	if err := cat.validate(); err != nil {
-		return Catalog{}, fmt.Errorf("каталог моделей %s: %w", path, err)
-	}
-	return cat, nil
 }
 
 // validate проверяет каталог целиком: экран считает по нему итог, поэтому

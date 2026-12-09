@@ -7,12 +7,14 @@ import (
 	"syscall"
 )
 
-// Config — настройки модуля: где лежат файлы ролей и бинарник сервера.
-// Пустое значение берёт путь по умолчанию, чтобы первая сборка работала
-// без правки настроек.
+// Config — настройки модуля: каталог поставки (сервер и роли) и пути к
+// файлам на диске. Каталог лежит в том же разделе, что и пути, поэтому
+// список моделей и их место меняются одной правкой.
+//
+// Пустое значение пути берёт значение по умолчанию, чтобы первая сборка
+// работала без правки настроек.
 type Config struct {
-	// Catalog — файл каталога ролей и сервера.
-	Catalog string `json:"catalog"`
+	Catalog
 	// Dir — каталог ролей: <dir>/<роль>/<файл>.
 	Dir string `json:"dir"`
 	// Bin — каталог сервера: <bin>/llama-server.
@@ -20,16 +22,12 @@ type Config struct {
 }
 
 const (
-	defaultCatalog = "config/models.json"
-	defaultDir     = "models"
-	defaultBin     = "bin"
+	defaultDir = "models"
+	defaultBin = "bin"
 )
 
 // withDefaults достраивает пустые настройки до рабочих путей.
 func (c Config) withDefaults() Config {
-	if c.Catalog == "" {
-		c.Catalog = defaultCatalog
-	}
 	if c.Dir == "" {
 		c.Dir = defaultDir
 	}
@@ -99,23 +97,24 @@ type diskState struct {
 	Path      string `json:"path"`
 }
 
-// snapshot собирает состояние по каталогам из настроек. catalog — каталог
-// поставки: снимок ничего не решает сам, он только сверяет его с диском.
-func snapshotOf(cfg Config, catalog Catalog) snapshot {
+// snapshot собирает состояние по каталогам из настроек. Каталог поставки
+// лежит в тех же настройках: снимок ничего не решает сам, он только сверяет
+// его с диском.
+func snapshotOf(cfg Config) snapshot {
 	out := snapshot{
 		Server: serverState{
-			Title:   catalog.Server.Title,
-			File:    catalog.Server.File,
+			Title:   cfg.Server.Title,
+			File:    cfg.Server.File,
 			Key:     serverKey,
-			Version: catalog.Server.Version,
-			Path:    serverPath(cfg, catalog),
-			Found:   serverFound(cfg, catalog),
-			Bytes:   serverSize(cfg, catalog),
+			Version: cfg.Server.Version,
+			Path:    serverPath(cfg),
+			Found:   serverFound(cfg),
+			Bytes:   serverSize(cfg),
 		},
 	}
 
 	ready := out.Server.Found
-	for _, slot := range catalog.Roles {
+	for _, slot := range cfg.Roles {
 		state := slotState{Role: string(slot.Role), Title: slot.Title, Note: slot.Note}
 		installed := false
 		for _, variant := range slot.Variants {
@@ -148,20 +147,20 @@ func snapshotOf(cfg Config, catalog Catalog) snapshot {
 }
 
 // serverPath — где лежит бинарник сервера.
-func serverPath(cfg Config, catalog Catalog) string {
-	return filepath.Join(cfg.Bin, catalog.Server.File)
+func serverPath(cfg Config) string {
+	return filepath.Join(cfg.Bin, cfg.Server.File)
 }
 
 // serverFound сообщает, есть ли исполняемый сервер. Лежащий рядом архив
 // или огрызок загрузки сервером не считается.
-func serverFound(cfg Config, catalog Catalog) bool {
-	info, err := os.Stat(serverPath(cfg, catalog))
+func serverFound(cfg Config) bool {
+	info, err := os.Stat(serverPath(cfg))
 	return err == nil && info.Mode().Perm()&0o111 != 0
 }
 
 // serverSize считает, сколько занимают сервер и его библиотеки в каталоге
 // bin. Посторонние файлы (собранное приложение) не учитываются.
-func serverSize(cfg Config, catalog Catalog) int64 {
+func serverSize(cfg Config) int64 {
 	entries, err := os.ReadDir(cfg.Bin)
 	if err != nil {
 		return 0
@@ -173,7 +172,7 @@ func serverSize(cfg Config, catalog Catalog) int64 {
 			continue
 		}
 		name := entry.Name()
-		if name != catalog.Server.File && !strings.HasPrefix(name, "lib") {
+		if name != cfg.Server.File && !strings.HasPrefix(name, "lib") {
 			continue
 		}
 		info, err := entry.Info()

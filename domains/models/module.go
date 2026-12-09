@@ -27,32 +27,30 @@ const (
 // работами очереди и отдаёт поток их прогресса. Прогресс живёт в памяти,
 // потому что очередь хранит работу, а не её байты.
 type module struct {
-	cfg     Config
-	catalog Catalog
-	disp    *jobs.Dispatcher
-	prog    *progressStore
-	client  *http.Client
+	cfg    Config
+	disp   *jobs.Dispatcher
+	prog   *progressStore
+	client *http.Client
 }
 
-// New отдаёт модуль для точки сборки. settings — раздел
-// modules.settings.models: файл каталога, каталог ролей и каталог сервера.
-func New(disp *jobs.Dispatcher, settings json.RawMessage) (core.Module, error) {
+// New отдаёт модуль для точки сборки. Настройки модуль спрашивает сам:
+// config.SectionFor("models") — раздел config/models.json с каталогом
+// поставки (сервер и роли), каталогом ролей и каталогом сервера.
+func New(disp *jobs.Dispatcher) (core.Module, error) {
 	cfg := Config{}
-	if err := config.DecodeSection(settings, &cfg); err != nil {
+	if err := config.SectionFor("models").Decode(&cfg); err != nil {
 		return nil, fmt.Errorf("models: настройки: %w", err)
 	}
 	cfg = cfg.withDefaults()
 
-	catalog, err := LoadCatalog(cfg.Catalog)
-	if err != nil {
+	if err := cfg.validate(); err != nil {
 		return nil, fmt.Errorf("models: %w", err)
 	}
 
 	return module{
-		cfg:     cfg,
-		catalog: catalog,
-		disp:    disp,
-		prog:    newProgressStore(),
+		cfg:  cfg,
+		disp: disp,
+		prog: newProgressStore(),
 		// Общего срока у клиента нет: скачивание пяти гигабайт длится
 		// дольше любого разумного таймаута, а предел ставит контекст работы.
 		client: &http.Client{Transport: &http.Transport{ResponseHeaderTimeout: 30 * time.Second}},
@@ -87,7 +85,7 @@ func (m module) Register(r core.Registry) error {
 }
 
 func (m module) state(*http.Request) (any, error) {
-	snap := snapshotOf(m.cfg, m.catalog)
+	snap := snapshotOf(m.cfg)
 	items, active := m.prog.snapshot()
 	snap.Downloads = downloadState{Items: items, Active: active}
 	return snap, nil
@@ -156,19 +154,19 @@ func (m module) tasks(selection map[string]string) ([]task, error) {
 	var out []task
 
 	// Сервер ставится первым: без него моделям нечем работать.
-	if !serverFound(m.cfg, m.catalog) {
+	if !serverFound(m.cfg) {
 		out = append(out, task{
 			key:   serverKey,
-			title: m.catalog.Server.Title,
+			title: m.cfg.Server.Title,
 			request: jobs.Request{
 				Kind:    kindServer,
 				Key:     serverKey,
-				Payload: serverTask{URL: m.catalog.Server.Source, SHA: m.catalog.Server.SHA256, Title: m.catalog.Server.Title},
+				Payload: serverTask{URL: m.cfg.Server.Source, SHA: m.cfg.Server.SHA256, Title: m.cfg.Server.Title},
 			},
 		})
 	}
 
-	for _, slot := range m.catalog.Roles {
+	for _, slot := range m.cfg.Roles {
 		id, ok := selection[string(slot.Role)]
 		if !ok {
 			continue
@@ -220,15 +218,15 @@ func findVariant(slot Slot, id string) (Variant, bool) {
 // Строка заводится и для установленного файла — тогда она сразу «готово»,
 // и видно, что входит в набор.
 func (m module) progressRows(selection map[string]string) []progress {
-	rows := make([]progress, 0, len(m.catalog.Roles)+1)
+	rows := make([]progress, 0, len(m.cfg.Roles)+1)
 
-	server := progress{Key: serverKey, Title: m.catalog.Server.Title, State: stateWaiting}
-	if serverFound(m.cfg, m.catalog) {
+	server := progress{Key: serverKey, Title: m.cfg.Server.Title, State: stateWaiting}
+	if serverFound(m.cfg) {
 		server.State = stateDone
 	}
 	rows = append(rows, server)
 
-	for _, slot := range m.catalog.Roles {
+	for _, slot := range m.cfg.Roles {
 		id, ok := selection[string(slot.Role)]
 		if !ok {
 			continue

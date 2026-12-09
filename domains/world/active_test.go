@@ -1,17 +1,56 @@
 package world
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"tns/engine/config"
 )
 
-// activeModule собирает модуль с временным каталогом миров и файлом выбора:
-// списки для проверки выбора не нужны.
-func activeModule(t *testing.T, dir string) *module {
+// activeModule собирает модуль с временным каталогом миров и настоящим
+// разделом настроек: выбор пишется в config/world.json, поэтому проверка
+// держится за файл, а не за память. Второй результат — путь к настройкам:
+// по нему видно, что записалось.
+func activeModule(t *testing.T, dir string) (*module, string) {
 	t.Helper()
-	return &module{cfg: Config{Dir: dir, Active: filepath.Join(dir, "active_world.json")}}
+
+	body, err := json.Marshal(map[string]string{"dir": filepath.ToSlash(dir)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "world.json")
+	if err := os.WriteFile(path, body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	section, err := config.Open(path)
+	if err != nil {
+		t.Fatalf("раздел настроек: %v", err)
+	}
+	var cfg Config
+	if err := section.Decode(&cfg); err != nil {
+		t.Fatalf("настройки: %v", err)
+	}
+	return &module{cfg: cfg.withDefaults(), settings: section}, path
+}
+
+// readActiveFile читает выбор из настроек так же, как это сделает следующий
+// запуск: файл разбирается с начала, а не берётся из памяти модуля.
+func readActiveFile(t *testing.T, path string) string {
+	t.Helper()
+
+	section, err := config.Open(path)
+	if err != nil {
+		t.Fatalf("раздел настроек: %v", err)
+	}
+	var cfg Config
+	if err := section.Decode(&cfg); err != nil {
+		t.Fatalf("настройки: %v", err)
+	}
+	return cfg.Active
 }
 
 // bornWorld рождает мир в каталоге миров: миром считается папка с базой
@@ -26,34 +65,31 @@ func bornWorld(t *testing.T, dir, slug string) {
 	}
 }
 
-// TestActiveChoice — выбор пишется и читается; пустой выбор — это отсутствие
-// файла, а испорченный файл читается как «мир не выбран».
+// TestActiveChoice — выбор пишется в настройки модуля и читается обратно;
+// пустой выбор убирает ключ, а не записывает пустую строку.
 func TestActiveChoice(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "active_world.json")
+	dir := t.TempDir()
+	m, path := activeModule(t, dir)
 
-	if got := readActive(path); got != "" {
-		t.Fatalf("без файла выбор: %q", got)
+	if got := readActiveFile(t, path); got != "" {
+		t.Fatalf("без выбора: %q", got)
 	}
 
-	if err := saveActive(path, "dark-realm"); err != nil {
+	if err := m.setActive("dark-realm"); err != nil {
 		t.Fatal(err)
 	}
-	if got := readActive(path); got != "dark-realm" {
+	if got := readActiveFile(t, path); got != "dark-realm" {
 		t.Fatalf("прочитан выбор: %q", got)
 	}
-
-	if err := os.WriteFile(path, []byte("{не json"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got := readActive(path); got != "" {
-		t.Fatalf("испорченный файл дал выбор: %q", got)
+	if got := m.activeSlug(); got != "dark-realm" {
+		t.Fatalf("выбор в памяти: %q", got)
 	}
 
-	if err := saveActive(path, ""); err != nil {
+	if err := m.setActive(""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("пустой выбор оставил файл: %v", err)
+	if got := readActiveFile(t, path); got != "" {
+		t.Fatalf("пустой выбор оставил значение: %q", got)
 	}
 }
 
@@ -81,9 +117,9 @@ func TestRestoreActive(t *testing.T) {
 				bornWorld(t, dir, slug)
 			}
 
-			m := activeModule(t, dir)
+			m, path := activeModule(t, dir)
 			if c.saved != "" {
-				if err := saveActive(m.cfg.Active, c.saved); err != nil {
+				if err := m.setActive(c.saved); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -94,8 +130,8 @@ func TestRestoreActive(t *testing.T) {
 			if got := m.activeSlug(); got != c.want {
 				t.Fatalf("выбор: %q, ожидался %q", got, c.want)
 			}
-			if got := readActive(m.cfg.Active); got != c.want {
-				t.Fatalf("выбор в файле: %q, ожидался %q", got, c.want)
+			if got := readActiveFile(t, path); got != c.want {
+				t.Fatalf("выбор в настройках: %q, ожидался %q", got, c.want)
 			}
 		})
 	}
